@@ -336,7 +336,7 @@ const poolReferences = (pool: { options: { id: string }[]; quotaFallback?: { ena
 };
 export const PeerPool = z.discriminatedUnion("version", [
   PeerPoolBase.superRefine(poolReferences),
-  PeerPoolBase.extend({ version: z.literal(2), options: z.array(PresetPoolOption) }).superRefine(poolReferences),
+  PeerPoolBase.extend({ version: z.literal(2), strictRoleRouting: z.boolean().optional(), options: z.array(PresetPoolOption) }).superRefine(poolReferences),
 ]);
 export const GetPeerPoolInput = z.object({
   schemaVersion: z.literal(1),

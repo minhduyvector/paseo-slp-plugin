@@ -2585,6 +2585,7 @@ export type DeskTaskDependencyObservationValue = z.infer<typeof DeskTaskDependen
 export const DeskTaskRuntimePin = z
   .object({
     optionId: DeskEntityId,
+    disposition: z.string().max(64).regex(/^[a-z][a-z0-9-]*$/).optional(),
     catalogSha256: Sha,
     decision: z.unknown().optional(),
     thinkingOptionId: z.string().regex(/^[a-zA-Z0-9._-]+$/).nullable().optional(),

@@ -7,6 +7,18 @@ description, runtime bundle and effort policy. Names, template origin and
 list order are not routing enums. The first four starters describe relative
 capability in the Human's pool; Cross-provider describes a selection purpose.
 
+## Strict role routing (optional)
+
+Update the active runtime before enabling **Strict role routing** in Peer pool.
+In v2, `strictRoleRouting: true` requires a Peer disposition equal to a preset
+ID (not its display name). Set IDs such as `scout`, `engineer`, `reviewer` and
+`test-engineer` and choose each model and fixed effort in the Manager. With
+Jev off, a single eligible pair for the role is selected automatically. Multiple
+efforts still need a choice. Missing roles, mismatches and unavailable presets
+block creation, including explicit runtime pins. No cross-role quota fallback.
+This validates the declared specialism, not whether it suits the brief.
+V1 and v2 without this flag keep independent preset selection.
+
 ## Compatibility and ownership
 
 The plugin owns this invariant: the selected entry/effort must be Human-allowed,
@@ -83,7 +95,9 @@ Alongside the existing id/provider/model/settings/eligibility fields, v2 has:
 The old suitableFor/avoidFor fields remain on the wire for comparison, but v2
 routing uses description/hints. An option's ID remains unique, syntax-constrained
 and distinct from the decline sentinel; all former archetype IDs are editable
-v2 identities. Presets do not map to dispositions or grant permissions.
+v2 identities. Only strict role routing binds dispositions to preset IDs;
+renaming a preset then changes the required disposition. Presets never grant
+permissions.
 
 ## Choice and pins
 

@@ -19,6 +19,7 @@ export interface CatalogOption extends PresetFields, Record<string, unknown> {
 }
 export interface Catalog extends Record<string, unknown> {
   version: number;
+  strictRoleRouting?: boolean;
   policy: string;
   quotaFallback?: {
     enabled: boolean;
@@ -76,6 +77,7 @@ export const emptyCatalog = (): Catalog => ({ version: 1, policy: 'Human maintai
 
 export function validateCatalog(catalog: unknown): Catalog {
   if (!record(catalog) || ![1, 2].includes(catalog.version as number) || !nonempty(catalog.policy) || !Array.isArray(catalog.options)) throw new Error('Routing catalog requires version=1 or 2, policy and options[]');
+  if (catalog.version === 2 && catalog.strictRoleRouting !== undefined && typeof catalog.strictRoleRouting !== 'boolean') throw new Error('strictRoleRouting must be boolean');
   const ids = new Set();
   for (const option of catalog.options as unknown[]) {
     if (!record(option) || !nonempty(option.id) || !/^[a-z][a-z0-9-]*$/.test(option.id) || ids.has(option.id)) throw new Error('Invalid or duplicate routing option id');

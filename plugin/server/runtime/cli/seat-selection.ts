@@ -2,7 +2,7 @@ import { presetChoiceSet, boundedPresetChoices } from "./preset-routing.ts";
 import type { PresetRoutingContext } from "./preset-routing.ts";
 // Ordinary formation selection. Only the admitted executor calls selectPeerSeat;
 // CLI prepare/launchPlan revalidate receipts offline and never call this function.
-import type { Provider, Route } from "./types.ts";
+import type { Provider } from "./types.ts";
 import { readCatalog, eligibleOptions, catalogBinding, ROUTE_DECISION_QUESTION, ROUTE_DECLINE_CANDIDATE } from "./routing.ts";
 import { readJevConfig, canonicalJson, verifyReceipt } from "./jev.ts";
 import { routeDecide } from "./jev-routing.ts";
@@ -11,6 +11,7 @@ import { seatTokenConflict } from "../../../shared/runtime/routing-vocabulary.ts
 
 export type PeerSelectionRequest = {
   repository: string; assignment: string; paseoHome: string;
+  disposition?: string;
   selection?: { optionId: string; thinkingOptionId?: string | null };
   routingContext?: PresetRoutingContext;
 };
@@ -26,7 +27,7 @@ export type SelectedPeer = {
 };
 export class SeatSelectionError extends Error {
   readonly code: "INVALID_RECORD" | "ROUTE_DRIFT" | "REQUEST_TOO_LARGE";
-  readonly reason?: "declined" | "selection-mismatch" | "selection-required" | "effort-required" | "pair-ineligible" | "no-eligible-pairs";
+  readonly reason?: "role-mismatch" | "declined" | "selection-mismatch" | "selection-required" | "effort-required" | "pair-ineligible" | "no-eligible-pairs";
   readonly eligibleEfforts?: (string | null)[];
   constructor(code: SeatSelectionError["code"], message: string, reason?: SeatSelectionError["reason"], eligibleEfforts?: (string | null)[]) {
     super(message); this.name = "SeatSelectionError"; this.code = code; this.reason = reason; this.eligibleEfforts = eligibleEfforts;
@@ -85,7 +86,7 @@ export async function preflightPeerChoice(request: PeerSelectionRequest, provide
 export function revalidatePeerSelection(request: PeerSelectionRequest, selected: SelectedPeer, providers: Provider[]) {
   requireSameInputs(request, selected);
   if (selected.route.selectionSha256 && canonicalJson(request.routingContext ?? {}) !== canonicalJson(selected.route.routingContext ?? {})) throw new SeatSelectionError("ROUTE_DRIFT", "Reference runtime or routing requirements changed");
-  return catalogBinding(request.repository, "peer", providers, selected.route as Route, request.paseoHome);
+  return catalogBinding(request.repository, "peer", providers, { ...selected.route, disposition: request.disposition }, request.paseoHome);
 }
 export async function selectPeerSeat(request: PeerSelectionRequest, deps: {
   providers: Provider[]; phase: (name: string, value: unknown) => void;
@@ -155,8 +156,17 @@ export async function selectPeerSeat(request: PeerSelectionRequest, deps: {
   return selected;
 }
 
-function presetSet(request: PeerSelectionRequest, providers: Provider[] | undefined) {
-  const set = presetChoiceSet(readCatalog(request.repository, request.paseoHome), 'peer', providers, request.routingContext);
+function presetSet(request: PeerSelectionRequest, providers: Provider[] | undefined, catalog: ReturnType<typeof readCatalog>) {
+  const set = presetChoiceSet(catalog, 'peer', providers, request.routingContext);
+  // Keep the full capability hash for offline binding and Jev receipts. Only
+  // narrow the pairs offered for this declared specialism, never the pool.
+  if (catalog.strictRoleRouting) {
+    if (!request.disposition || (request.selection && request.selection.optionId !== request.disposition)) {
+      throw new SeatSelectionError('INVALID_RECORD', 'Peer disposition must match the preset ID', 'role-mismatch');
+    }
+    set.choices = set.choices.filter(c => c.optionId === request.disposition);
+    if (set.choices.length === 0) throw new SeatSelectionError('INVALID_RECORD', 'No eligible preset for Peer disposition', 'role-mismatch');
+  }
   // Formation diagnostics only: CLI discovery/binding retains its original errors.
   if (set.choices.length === 0) throw new SeatSelectionError('INVALID_RECORD', 'No eligible preset + effort pair for the selected option or pool', 'no-eligible-pairs');
   return boundedPresetChoices(set);
@@ -179,7 +189,7 @@ function independentPresetPair(request: PeerSelectionRequest, choices: ReturnTyp
   return matches[0];
 }
 function preflightPresetChoice(request: PeerSelectionRequest, providers: Provider[] | undefined) {
-  const seen = readInputs(request), set = presetSet(request, providers);
+  const seen = readInputs(request), set = presetSet(request, providers, seen.catalog);
   const independent = independentPresetPair(request, set.choices);
   if (independent || (seen.mode !== 'shadow' && ((seen.mode === 'armed') || set.choices.length === 1))) return null;
   return { ok: true as const, state: 'selection-required' as const, operationAdmitted: false,
@@ -188,7 +198,7 @@ function preflightPresetChoice(request: PeerSelectionRequest, providers: Provide
     choices: set.choices, excluded: set.excluded, omittedCount: 0 };
 }
 async function selectPresetPeer(request: PeerSelectionRequest, deps: Parameters<typeof selectPeerSeat>[1]): Promise<SelectedPeer> {
-  const seen = readInputs(request), set = presetSet(request, deps.providers);
+  const seen = readInputs(request), set = presetSet(request, deps.providers, seen.catalog);
   let chosen = independentPresetPair(request, set.choices);
   if (seen.mode === 'shadow' && !chosen) throw new SeatSelectionError('INVALID_RECORD', 'Shadow requires an independent preset + effort pair', 'selection-required');
   if ((seen.mode === 'off' || seen.mode === 'unconfigured') && !chosen) {

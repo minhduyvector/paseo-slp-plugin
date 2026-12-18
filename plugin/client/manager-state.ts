@@ -592,6 +592,7 @@ export interface PeerSeatForm {
 
 export interface PeerPoolForm {
   version?: 1 | 2;
+  strictRoleRouting?: boolean;
   policy: string;
   seats: PeerSeatForm[];
   quotaFallbackEnabled: boolean;
@@ -655,7 +656,7 @@ export function peerPoolForm(pool: PeerPoolValue | null): PeerPoolForm {
   if (pool === null) return emptyPeerPoolForm();
   return {
     policy: pool.policy,
-    ...(pool.version === 2 ? { version: 2 as const } : {}),
+    ...(pool.version === 2 ? { version: 2 as const, strictRoleRouting: pool.strictRoleRouting } : {}),
     seats: pool.options.map(option => peerSeatForm(option, pool.version === 2)),
     quotaFallbackEnabled: pool.quotaFallback?.enabled === true,
     quotaFallbackId: pool.quotaFallback?.optionId ?? "",
@@ -894,6 +895,7 @@ export function buildPeerPool(
     pool: {
       ...(form.version === 2 ? storedPool ?? {} : {}),
       version: form.version ?? 1,
+      ...(form.version === 2 && form.strictRoleRouting !== undefined ? { strictRoleRouting: form.strictRoleRouting } : {}),
       policy,
       quotaFallback: { enabled: form.quotaFallbackEnabled, optionId: fallbackId === "" ? null : fallbackId },
       options,

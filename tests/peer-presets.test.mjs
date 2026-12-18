@@ -258,6 +258,7 @@ test('v2 save guard rejects old/unverifiable active runtimes and rechecks an awa
  const read=()=>receipt;
  await assert.rejects(guardPresetWrite('/fixture',{read,observeRuntime:async()=>({candidateSha256:'a'.repeat(64),supported:false})}),/Update SLP runtime/);
  await assert.rejects(guardPresetWrite('/fixture',{read,observeRuntime:async()=>({candidateSha256:'b'.repeat(64),supported:true})}),/does not verify/);
+ await assert.rejects(guardPresetWrite('/fixture',{read,strictRoleRouting:true,observeRuntime:async()=>({candidateSha256:'a'.repeat(64),supported:true})}),/Update SLP runtime/);
  const recheck=await guardPresetWrite('/fixture',{read,observeRuntime:async()=>({candidateSha256:'a'.repeat(64),supported:true})});
  assert.doesNotThrow(recheck);receipt={...receipt,binding:{...receipt.binding,candidateSha256:'b'.repeat(64)}};assert.throws(recheck,/changed during/);
  receipt={binding:null,operations:[{outcome:'pending'}]};await assert.rejects(guardPresetWrite('/fixture',{read}),/runtime operation/);
@@ -282,4 +283,28 @@ test('v2 save guard verifies the actual materialized candidate capability before
  const f=fixture(t),candidate=join(f.dir,'current-candidate'),installed=install(fileURLToPath(new URL('..',import.meta.url)),candidate);
  const read=()=>({binding:{runtimePath:candidate,candidateSha256:installed.candidate.sha256},operations:[]});
  assert.doesNotThrow(await guardPresetWrite(f.home,{read}));
+});
+
+test('strict roles restrict effort discovery, revalidation and explicit pins without falling back',async t=>{
+ const f=fixture(t);f.catalog.strictRoleRouting=true;f.savePool();
+ const request={...f.request,disposition:'fast'};
+ const available=await preflightPeerChoice(request,f.providers);
+ assert.deepEqual(available.choices.map(c=>[c.optionId,c.thinkingOptionId]),[['fast','low'],['fast','high']]);
+ const selected=await selectPeerSeat({...request,selection:{optionId:'fast',thinkingOptionId:'low'}},f.deps);
+ assert.equal(revalidatePeerSelection(request,selected,f.providers).binding.model,'fixture-0');
+ assert.throws(()=>revalidatePeerSelection({...request,disposition:'balanced'},selected,f.providers),/Strict role routing/);
+ assert.throws(()=>catalogBinding(f.repository,'peer',f.providers,selected.route,f.home),/Strict role routing/);
+ f.catalog.options[0].enabled=false;f.savePool();
+ await assert.rejects(preflightPeerChoice(request,f.providers),{reason:'role-mismatch'});
+});
+
+test('strict role routing survives Manager edits and can be disabled without replacing presets',()=>{
+ const form=freshPresetPoolForm();form.strictRoleRouting=true;
+ const saved=buildPeerPool(form,()=>[]).pool;
+ const restored=peerPoolForm(PeerPool.parse(saved));assert.equal(restored.strictRoleRouting,true);
+ restored.strictRoleRouting=false;
+ const next=buildPeerPool(restored,()=>[],undefined,saved).pool;
+ assert.equal(next.strictRoleRouting,false);assert.deepEqual(next.options,saved.options);
+ const invalid={...saved,strictRoleRouting:'false'};
+ assert.equal(PeerPool.safeParse(invalid).success,false);assert.throws(()=>validateCatalog(invalid));
 });

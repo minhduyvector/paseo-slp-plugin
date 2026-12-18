@@ -27,12 +27,13 @@ const formation = {
  * Profiles and complete settings are server-resolved, with no overrides. */
 export const DeskSeatCreateInput = z.discriminatedUnion("role", [
   z.object({ ...formation, role: z.literal("lead") }).strict(),
-  z.object({ ...formation, role: z.literal("peer"), runtime: DeskTaskRuntimePin.optional()
+  z.object({ ...formation, role: z.literal("peer"), runtime: DeskTaskRuntimePin.omit({ disposition: true }).optional()
       .describe("Full pool/Jev pins."),
     selection: z.object({ optionId: DeskTaskRuntimePin.shape.optionId, thinkingOptionId: z.string().regex(/^[a-zA-Z0-9._-]+$/).nullable().optional() }).strict().optional()
       .describe("Independent returned pick."),
     routingRequirements: z.object({ crossProvider: z.boolean().optional(), referenceAgentId: id.optional() }).strict().optional(),
-    disposition: z.string().min(1).max(64).regex(/^[A-Za-z][A-Za-z0-9_-]*$/).optional() }).strict(),
+    disposition: z.string().min(1).max(64).regex(/^[A-Za-z][A-Za-z0-9_-]*$/).optional()
+      .describe("Strict pools require the assigned role as the exact preset ID.") }).strict(),
 ]).superRefine((body, ctx) => {
   if (body.role === "peer" && body.runtime !== undefined && body.routingRequirements !== undefined) ctx.addIssue({ code: "custom", path: ["routingRequirements"], message: "full-pin compatibility uses its pinned routingContext; omit routingRequirements" });
   if (body.role === "peer" && body.runtime !== undefined && body.selection !== undefined) {

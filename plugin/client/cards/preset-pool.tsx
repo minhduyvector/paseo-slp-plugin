@@ -59,6 +59,8 @@ export function PresetPoolCard({ colors, pool, availableFamilies, catalogs, retr
     <DefaultPresetControls colors={colors} pool={pool} />
     {pool.poolDefaultsDraft ? <Text style={{ color: colors.foreground }}>5 default presets are ready to configure. Choose a provider and model, then enable the presets you want before saving.</Text> : null}
     {pool.canImportLegacy ? <Button colors={colors} label="Import legacy pool instead" onPress={pool.importLegacyPool} disabled={disabled} /> : null}
+    <SwitchRow colors={colors} title="Strict role routing" hint="Require a Peer disposition matching the preset ID exactly. Missing or unavailable matches block creation; no substitution."
+      checked={pool.poolForm.strictRoleRouting === true} onToggle={value => pool.updatePool(form => ({ ...form, strictRoleRouting: value }))} disabled={disabled} />
     <Field colors={colors} label="Pool policy" value={pool.poolForm.policy} onChangeText={policy => pool.updatePool(form => ({ ...form, policy }))} disabled={disabled} multiline />
     {pool.poolForm.seats.length === 0 ? <Text style={{ color: colors.foregroundMuted }}>No presets. An empty saved pool intentionally blocks Peer formation.</Text> : null}
     {pool.poolForm.seats.map((seat, index) => {

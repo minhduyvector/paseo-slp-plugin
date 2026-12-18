@@ -108,6 +108,9 @@ export async function decidePresetRoute(catalog: ResolvedCatalog, request: { rol
     tokenConflicts: [], warnings: [], decision: receipt };
 }
 export function bindPresetCatalog(catalog: ResolvedCatalog, role: string, providers: Provider[] | undefined, route: Route, home: string) {
+  if (role === 'peer' && catalog.strictRoleRouting && (!route.disposition || route.disposition !== route.optionId || route.quotaFallbackFrom !== undefined)) {
+    throw new Error('Strict role routing requires a Peer disposition matching the preset ID without substitution');
+  }
   const set = boundedPresetChoices(presetChoiceSet(catalog, role, providers, route.routingContext));
   if (route.selectionSha256 !== set.selectionSha256) throw new Error('Preset capabilities, reference or selection inputs changed; discover choices again');
   if (!Object.hasOwn(route, 'thinkingOptionId')) throw new Error('v2 requires an explicit selected thinkingOptionId (null for runtime default)');

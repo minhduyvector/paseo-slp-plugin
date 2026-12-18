@@ -53,6 +53,10 @@ const formationEvidenceTooLarge = (value: unknown) =>
 function selectionFailure(error: unknown): DeskRejectionValue {
   const e = error as { name?: unknown; code?: unknown; reason?: unknown; eligibleEfforts?: unknown } | null;
   if (e?.name === "SeatSelectionError" && ["INVALID_RECORD", "ROUTE_DRIFT", "REQUEST_TOO_LARGE"].includes(e.code as string)) {
+    if (e.code === "INVALID_RECORD" && e.reason === "role-mismatch") {
+      return reject("INVALID_RECORD", "Strict role routing requires a matching eligible Peer preset",
+        `Set disposition to the exact preset ID for the assigned role. Omit selection or use the same ID. If unavailable, ask the Human; do not substitute. ${DESK_OPERATION_RETRY_RECOVERY}`);
+    }
     if (e.code === "INVALID_RECORD" && e.reason === "declined") {
       return reject("INVALID_RECORD", "Jev declined Peer routing; no suitable option was selected",
         "Retain the recorded decline and requestId. Escalate the Human-owned pool decision; do not retry the decline, choose another provider or change Jev settings.");
@@ -120,6 +124,7 @@ export function createFormationPlanner(deps: {
   };
   const peerRequest = async (row: MembershipValue, input: DeskSeatCreateInputValue, context?: SelectionContext): Promise<PeerSelectionRequest> => ({
     repository: context?.target?.source.repository ?? context?.source?.repository ?? context?.sourceRepository ?? row.createCwd, assignment: input.assignment, paseoHome: deps.daemonHome,
+    ...(input.role === "peer" && input.disposition ? { disposition: input.disposition } : {}),
     ...(input.role === "peer" && input.selection ? { selection: input.selection } : {}),
     ...(input.role === "peer" && input.routingRequirements ? { routingContext: await observePeerReference(createTaskBoundedHost(deps.host()!), input.routingRequirements) } : {}),
   });

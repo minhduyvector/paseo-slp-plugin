@@ -252,7 +252,7 @@ export function createStateStore(deps: StateStoreDeps = {}) {
     // CAS gate next, after the semantic gate above: the on-disk bytes must
     // hash to the token the writer read. An unreadable pool fails loud
     // rather than comparing against null.
-    const recheckRuntime = parsed.data.pool.version === 2 ? await (deps.guardPresetWrite ?? guardPresetWrite)(ctx.stableRoot) : () => {};
+    const recheckRuntime = parsed.data.pool.version === 2 ? await (deps.guardPresetWrite ?? guardPresetWrite)(ctx.stableRoot, { strictRoleRouting: parsed.data.pool.strictRoleRouting }) : () => {};
     const actualSha256 = readPeerPoolFile(file, false).sha256;
     if (actualSha256 !== parsed.data.expectedSha256) {
       throw new OperationConflict(

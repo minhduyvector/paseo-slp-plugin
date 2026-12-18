@@ -1,14 +1,13 @@
 # Select and operate runtimes
 
-Human owns bundles/pool/budget/fallback. Supervisor/Lead use saved profiles;
-Peer uses the assignment's pool. Role experiments need separate authority;
-dispositions imply no fixed model.
+Human owns bundles/pool/budget/fallback. Role experiments need separate authority.
+Strict v2: `disposition` (task dispatch: `runtime.disposition`) must exactly
+match the assigned Peer preset ID. Never relabel unavailable roles.
 
 ## Saved Supervisor/Lead profile
 
 slp_seat_create resolves slp-lead, refreshes providers, revalidates before
-create/delivery and observes the runtime. Supervisor child formation uses
-CLI compatibility; Supervisor can still form Lead through the desk.
+create/delivery and observes the runtime. Use CLI compatibility for Supervisor children; form Leads through the desk.
 Saved profiles select neither Peer pools nor Jev.
 Use common policy's once-per-session route verification. If PASEO_AGENT_ID is
 unavailable, slp_status({}) supplies identity/workspace for one bounded host lookup;
@@ -17,8 +16,7 @@ record missing parent/report metadata as a gap.
 Compatibility/unbound hosts: prepare role/repository/workspaceId/assignment
 and optional taskLabel. prepare --live --emit create --paseo-home <verified-home>
 resolves saved profiles against fresh providers and emits arguments only.
-Use prepare --schema when unfamiliar. Preserve supplied live arrays verbatim or
-use inventoryFile; inline providers win. --emit create validates; --check diagnoses
+See prepare --schema. Keep live arrays verbatim; inline providers override inventoryFile. --emit create validates; --check diagnoses
 rejection, not a required second pass. Verify settings/parent/placement.
 Profile/option pins precede protocol agent_mode; unresolved mode needs Human.
 Missing profiles/unavailable providers block; configured inventory proves no live
@@ -58,7 +56,7 @@ Jev's pair. Relay routingSelection and receipt owner/requestId to Supervisor/Hum
 only the issuing Lead reads slp_operation_get. Jev probabilities are evidence,
 not a reported prose rationale. No effort overlay, retry ladder or extra budget.
 
-## Explicit dispatch and compatibility
+## Explicit dispatch
 
 Task dispatch needs pool/Jev pins. CLI compatibility uses slp.mjs routes
 <absolute-repository> --paseo-home <home>, live list_providers and Peer pins

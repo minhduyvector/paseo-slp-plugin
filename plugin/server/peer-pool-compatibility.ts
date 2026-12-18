@@ -10,8 +10,9 @@ import { verifyInstall } from './runtime/cli/package.ts';
 import { canonicalJson } from './runtime/cli/jev.ts';
 
 export async function guardPresetWrite(stableRoot: string, deps: {
+  strictRoleRouting?: boolean;
   read?: (root: string) => ReceiptValue | null;
-  observeRuntime?: (root: string) => Promise<{ candidateSha256: string; supported: boolean }>;
+  observeRuntime?: (root: string) => Promise<{ candidateSha256: string; supported: boolean; strictRoleRouting?: boolean }>;
 } = {}): Promise<() => void> {
   const read = deps.read ?? createJournal().read;
   const initial = read(stableRoot), binding = initial?.binding ?? null;
@@ -20,11 +21,15 @@ export async function guardPresetWrite(stableRoot: string, deps: {
     const observe = deps.observeRuntime ?? (async root => {
       const installed = verifyInstall(root);
       const launch = await import(pathToFileURL(candidateModulePath(root, 'launch')).href);
-      return { candidateSha256: installed.candidate.sha256, supported: launch.FORMATION_CAPABILITIES?.peerPresets === 2 };
+      return { candidateSha256: installed.candidate.sha256, supported: launch.FORMATION_CAPABILITIES?.peerPresets === 2,
+        strictRoleRouting: launch.FORMATION_CAPABILITIES?.strictRoleRouting === 1 };
     });
     let observed;
     try { observed = await observe(binding.runtimePath); }
     catch { throw new OperationConflict('INVALID_REQUEST', 'Cannot verify active runtime preset support; update or reconcile SLP runtime before saving v2. The existing pool is unchanged.'); }
+    if (deps.strictRoleRouting && !observed.strictRoleRouting) {
+      throw new OperationConflict('INVALID_REQUEST', 'Update SLP runtime before enabling strict role routing. The existing pool is unchanged.');
+    }
     if (!observed.supported || observed.candidateSha256 !== binding.candidateSha256) {
       throw new OperationConflict('INVALID_REQUEST', 'Active SLP runtime does not verify v2 preset support; use Update SLP runtime before conversion. The existing pool is unchanged.');
     }

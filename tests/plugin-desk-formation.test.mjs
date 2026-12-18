@@ -752,3 +752,17 @@ test('v2 Peer formation still refuses a provider that stays loading past the war
  assert.equal(out.message,'No eligible preset + effort pair is available for the selected option or pool');
  assert.ok(reads>1,'a loading snapshot is read again before refusing');assert.deepEqual(f.effects,[]);
 });
+
+test('strict routing refuses missing or conflicting specialisms before effects and auto-selects the matching preset',async t=>{
+ const f=await realPeerFixture(t,'off');Object.assign(f.catalog,{version:2,strictRoleRouting:true});
+ for(const option of f.options){Object.assign(option,{model:option.id+'-model',displayName:'Custom',description:'Bounded work',effortPolicy:{kind:'fixed',thinkingOptionId:'high'},runtimeRule:'none'});delete option.thinkingOptionId;}
+ f.savePool();
+ f.host.providers.snapshot=async()=>({entries:[{provider:'slp-codex-peer',enabled:true,status:'ready',modes:[{id:'full-access'}],models:f.options.map(o=>({id:o.model,thinkingOptions:[{id:'high'}]}))}]});
+ for(const args of [{},{disposition:'second',selection:{optionId:'first'}}]){
+  const denied=await f.run({...f.input,...args});assert.equal(denied.code,'INVALID_RECORD');assert.deepEqual(f.effects,[]);
+ }
+ const out=await f.run({...f.input,disposition:'second',delivery:'server'});
+ assert.equal(out.result?.state,'host-accepted',JSON.stringify(out));
+ assert.equal(f.effects[0].options.config.provider,'slp-codex-peer/second-model');
+ assert.equal(f.effects[0].options.config.thinkingOptionId,'high');
+});

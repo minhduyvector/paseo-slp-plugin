@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { createTaskRuntimeResolver, observeTaskProviders, PROVIDER_WARMUP } from '../plugin/server/desk-task-runtime.ts';
 import { createTaskBoundedHost } from '../plugin/server/desk-task-host.ts';
 import { resolveBinding } from '../plugin/server/runtime/cli/launch.ts';
+import { DeskTaskRuntimePin } from '../plugin/shared/enforcement.ts';
 import { readCatalog } from '../plugin/server/runtime/cli/routing.ts';
 import { presetChoiceSet } from '../plugin/server/runtime/cli/preset-routing.ts';
 
@@ -86,6 +87,15 @@ test('preset-capable task dispatch retains model metadata and binds the selected
   importModule:async()=>({FORMATION_CAPABILITIES:{peerPresets:2},resolveBinding})});
  const resolved=await resolver(f.repository,selection);assert.equal(resolved.provider,'slp-devin-peer',JSON.stringify(resolved));
  assert.equal(resolved.thinkingOptionId,'medium');
+
+ // Task dispatch replays the persisted pin without a separate disposition argument.
+ f.pool.strictRoleRouting=true;f.savePool();
+ const pin=DeskTaskRuntimePin.parse({...selection,...f.selection(),disposition:'test-worker'});
+ assert.equal((await resolver(f.repository,pin)).model,model.id);
+ for(const disposition of [undefined,'reviewer']){
+  const wrong=await resolver(f.repository,{...pin,disposition});
+  assert.equal(wrong.code,'INVALID_RECORD');
+ }
 });
 
 test('task runtime resolves OpenCode only with live ACP transport and ready SDK evidence',async t=>{

@@ -11,6 +11,7 @@ import type { DeskRejectionValue } from "../shared/enforcement.ts";
 
 export type TaskRuntimeSelection = {
   optionId: string;
+  disposition?: string;
   catalogSha256: string;
   decision?: unknown;
   quotaFallbackFrom?: string;
@@ -185,7 +186,7 @@ export function createTaskRuntimeResolver(deps: {
         // `id`. Only a ready, enabled observation grants usable inventory;
         // unknown/loading/error remains unavailable. No config fallback.
         providers: taskProviderInventory(observed, module.FORMATION_CAPABILITIES?.peerPresets === 2),
-      }, disposition);
+      }, disposition ?? selection.disposition);
       const binding = resolved.binding;
       if (!binding?.provider || !binding.model) return reject("CAPABILITY_GAP", "the bound resolver returned no complete provider/model bundle");
       return {
