@@ -20,6 +20,16 @@ The [README](../README.md) is the short tour; command details live in
   has it).
 - The daemon's effective `mcp.enabled` must be `true` for activation.
 
+### Pi-only activation on this fork
+
+The Manager's **Pi only** option binds Supervisor, Lead and Peer to Pi. It sets
+`PI_OFFLINE=1` on those managed providers only: Pi RPC uses the local model
+catalog immediately instead of racing a network refresh during discovery.
+This disables startup network checks and Pi package downloads in those
+processes, not model inference. Refresh the catalog with `pi update --models`
+outside SLP when needed, then refresh the provider list in Paseo. Choose a
+model and supported thinking level in Profiles and each enabled Peer preset.
+
 ## Installation sources
 
 The pack ships as a Paseo plugin. Install it on the daemon that runs the

@@ -225,6 +225,7 @@ test('happy activate: INACTIVE → ACTIVE, providers/profiles/injection written,
     const roleLabel = id.split('-')[2][0].toUpperCase() + id.split('-')[2].slice(1);
     assert.equal(entry.enabled, true);
     assert.equal(entry.env.SLP_SESSION_OPEN_GRANT, '');
+    assert.equal(entry.env.PI_OFFLINE, undefined);
     // Every entry's argv[0] is a real launch-set launcher — devin's runs the
     // shim+wrapper, hook families' run the sentinel gate. All commands are
     // single-element (the host's argv0 --version probe drops the tail).
@@ -564,6 +565,7 @@ test('Pi-only lifecycle on 0.21: options replace and clear, unrelated settings a
   await apply({ old: true, effort: 'low' });
   const active = readConfigJson(home);
   assert.deepEqual(Object.keys(slpProvidersOf(active)).sort(), ['slp-pi-lead', 'slp-pi-peer', 'slp-pi-supervisor']);
+  for (const provider of Object.values(slpProvidersOf(active))) assert.equal(provider.env.PI_OFFLINE, '1');
   assert.deepEqual(active.daemon.tools, { ...tools, enabled: true });
   assert.deepEqual(active.agents.metadataGeneration, metadataGeneration);
   assert.deepEqual(active.daemon.agentProfiles.slice(1).map(p => p.provider), ['slp-pi-supervisor', 'slp-pi-lead']);

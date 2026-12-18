@@ -590,6 +590,10 @@ export function desiredProviderEntries(
             binaryPath,
             daemonHome,
           }),
+          // Pi RPC answers get_available_models from the startup snapshot.
+          // A network refresh can expose only the bundled models to Paseo;
+          // use Pi's existing local catalog for deterministic Pi-only starts.
+          ...(piOnly && family === "pi" ? { PI_OFFLINE: "1" } : {}),
           SLP_FAMILY_BIN: binaryPath ?? "",
         },
         enabled: binary.available,
