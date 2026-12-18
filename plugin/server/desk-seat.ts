@@ -125,6 +125,11 @@ export const DESK_FIELD_POLICY = {
     env: { cell: "JOIN", note: "only the SLP_DESK_HANDLE key: already present → env-collision, no mint; every other key IGNORED (not the desk's)" },
   },
   bind: {
+    background: { cell: "IGNORED", note: "visibility is not membership authority" },
+    metadata: { cell: "IGNORED", note: "plugin metadata cannot supply seat identity" },
+    capabilities: { cell: "IGNORED", note: "host transport capabilities are not identity" },
+    appendSystemPrompt: { cell: "IGNORED", note: "per-open instructions are not identity" },
+    wrap: { cell: "IGNORED", note: "launch wrapper, not a membership credential" },
     title: { cell: "IGNORED", note: "0.14 display metadata; no seat identity or authority" },
     labels: { cell: "IGNORED", note: "0.14 mutable metadata; membership uses the minted handle" },
     tools: { cell: "IGNORED", note: "0.14 per-session tools; not seat identity" },
@@ -140,6 +145,8 @@ export const DESK_FIELD_POLICY = {
   register: {
     agent: {
       id: { cell: "JOIN", note: "live row with agentId === id" },
+      background: { cell: "IGNORED", note: "visibility is not membership authority" },
+      metadata: { cell: "IGNORED", note: "plugin metadata cannot supply seat identity" },
       workspaceId: { cell: "COMPARE_EXACT", note: "against row.workspaceId (recorded at bind); null === null matches" },
       parentAgentId: { cell: "IGNORED", note: "derived from the paseo.parent-agent-id label (plugins/lifecycle/index.js:41-50); no mint/bind-side value to compare against; the label is mutable and observed absent on this host (visibility gap). observedParentAgentId belongs to v3/P2-e" },
       provider: { cell: "COMPARE_EXACT", note: "against row.provider" },
@@ -150,6 +157,8 @@ export const DESK_FIELD_POLICY = {
   revoke: {
     agent: {
       id: { cell: "JOIN", note: "live row with agentId === id" },
+      background: { cell: "IGNORED", note: "visibility is not membership authority" },
+      metadata: { cell: "IGNORED", note: "plugin metadata cannot supply seat identity" },
       workspaceId: { cell: "IGNORED", note: "revoke is monotonic toward safety: a live row of agentId is always revoked on archived — comparing cannot change the outcome" },
       parentAgentId: { cell: "IGNORED", note: "as at register" },
       provider: { cell: "IGNORED", note: "as above" },

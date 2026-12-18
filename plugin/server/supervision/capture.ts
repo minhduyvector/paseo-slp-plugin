@@ -34,7 +34,8 @@ import { ROLE_PREFIX_TERMINAL, SPAWN_KIT_PREFIX } from "../../shared/runtime/ses
 // Keep the capture module's published export for callers and retained tests.
 export { ROLE_PREFIX_TERMINAL };
 
-export type TurnEnded = PluginLifecycleEvents["agent.turn_ended"];
+import type { TurnEnded } from "../turn-history.ts";
+export type { TurnEnded };
 export type TurnStarted = PluginLifecycleEvents["agent.turn_started"];
 
 /** Parser generation recorded with every assessment (ring metadata). */
@@ -694,7 +695,7 @@ export function capture(event: TurnEnded, activeLeads: { has(id: string): boolea
   if (!lead && !peer) return null;
   if (leadId === null) return null;
 
-  const turn = latestTurn(event.timeline);
+  const turn = latestTurn(event.timeline ?? []);
   const extraction = extractSends(family, turn);
   const sendKey = extraction.sends.map(send => [send.callId, send.input.state, send.outcome.state]);
 
@@ -715,7 +716,7 @@ export function capture(event: TurnEnded, activeLeads: { has(id: string): boolea
         issues: [...issues],
       };
     }
-    const { brief, handback } = peerMessages(family, event.timeline);
+    const { brief, handback } = peerMessages(family, event.timeline ?? []);
     // A completed Peer turn with NO observable communication is still a
     // case — "absent observable communication is unknown", and the gap must
     // be visible on the observation list, not silently dropped. Unverified

@@ -41,13 +41,19 @@ const configProvider = (id: string, entry: unknown): Provider => ({
   ...((entry as { extends?: unknown } | null)?.extends != null ? { extends: (entry as { extends: unknown }).extends } : {}),
 });
 
+const profileFeatures = (entry: Record<string, unknown>) => {
+  if (entry.options === undefined) return entry.featureValues;
+  if (!record(entry.options) || (entry.featureValues != null && !record(entry.featureValues))) throw new Error('Invalid saved profile features');
+  return { ...entry.featureValues, ...entry.options };
+};
+
 const profile = (entry: Record<string, unknown>) => ({
   id: entry.id,
   provider: entry.provider,
   model: entry.model,
   ...(entry.modeId != null ? { modeId: entry.modeId } : {}),
   ...(entry.thinkingOptionId != null ? { thinkingOptionId: entry.thinkingOptionId } : {}),
-  ...(entry.featureValues != null ? { featureValues: entry.featureValues } : {}),
+  ...(entry.options != null || entry.featureValues != null ? { featureValues: profileFeatures(entry) } : {}),
 });
 
 // A running daemon for this home leaves paseo.pid; EPERM still means alive.
@@ -139,9 +145,10 @@ export function liveInventory(home: string, io: {
       if (value !== undefined && value !== null && typeof value !== 'string') throw new Error('Invalid saved profile setting');
       if (value !== undefined) result[key] = value;
     }
-    if (entry.featureValues !== undefined) {
-      if (entry.featureValues !== null && !record(entry.featureValues)) throw new Error('Invalid saved profile features');
-      result.featureValues = entry.featureValues;
+    const features = profileFeatures(entry);
+    if (features !== undefined) {
+      if (features !== null && !record(features)) throw new Error('Invalid saved profile features');
+      result.featureValues = features;
     }
     return result;
   });

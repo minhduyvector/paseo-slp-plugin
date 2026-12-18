@@ -2,8 +2,8 @@
 // and dispatch. This checks a tool-wait boundary, not a mid-write interruption.
 import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { execFile } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
@@ -17,6 +17,19 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function verifyWait(ready, config) {
   check(Number.isSafeInteger(ready.pid) && ready.pid > 0, 'Invalid wait PID');
+  if (process.platform === 'darwin') {
+    // No procfs on macOS. Verify the exact helper invocation and cwd;
+    // an unavailable or ambiguous process observation must still fail closed.
+    const pid = String(ready.pid);
+    const probe = (bin, args) => execFileSync(bin, args, { encoding: 'utf8', timeout: 1500 }).trimEnd();
+    const command = probe('/bin/ps', ['-ww', '-p', pid, '-o', 'command=']);
+    const helper = new URL('./wait-for-stop.mjs', import.meta.url);
+    const expected = [process.execPath, fileURLToPath(helper), join(config.directory, 'readiness.json'), config.token, ready.expiresAfterSeconds];
+    check(command === expected.join(' '), 'Wait process does not match this trial');
+    const cwd = probe('/usr/sbin/lsof', ['-a', '-p', pid, '-d', 'cwd', '-Ffn']);
+    check(cwd === `p${pid}\nfcwd\nn${realpathSync(config.workspace)}`, 'Wait process belongs to another workspace');
+    return;
+  }
   const args = readFileSync(`/proc/${ready.pid}/cmdline`, 'utf8').split('\0');
   check(args.includes(join(config.directory, 'readiness.json')) && args.includes(config.token), 'Wait process does not match this trial');
   check(realpathSync(`/proc/${ready.pid}/cwd`) === realpathSync(config.workspace), 'Wait process belongs to another workspace');

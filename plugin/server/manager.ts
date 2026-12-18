@@ -932,6 +932,7 @@ export function createManager(deps: ManagerDeps): Manager {
         daemonHome: ctx.canonicalHome,
         stableRoot: ctx.stableRoot,
         nodePath: request.nodePath,
+        piOnly: request.piOnly,
         binaries: request.binaries,
         prior: binding
           ? { node: binding.node, binaries: binding.binaries }
@@ -2236,6 +2237,15 @@ export function createManager(deps: ManagerDeps): Manager {
         return;
       }
 
+      // Both forward (including Pi-only activation) and inverse patches can
+      // remove providers. Paseo silently filters their metadata references.
+      // Guard exactly the removal set, never providers the patch keeps.
+      const patch = patchForDirection(plan, rootKind, direction === "forward" ? "forward" : "inverse", raw.json);
+      if (Array.isArray(patch.removeProviders) && patch.removeProviders.length > 0) {
+        assertMetadataGenerationAgreement(raw.json, effectiveView(liveConfig));
+        assertNoDependentReferences(raw.json, patch.removeProviders);
+      }
+
       if (direction === "forward" && cls.class === "before") {
         // Redispatch the recorded forward plan exactly once.
         if (rootKind === "activate") {
@@ -2246,14 +2256,6 @@ export function createManager(deps: ManagerDeps): Manager {
           }
           await verifyBindingAssets(ctx, plan.nextBinding, "next binding");
         } else {
-          // Deactivate-forward removes providers; new dependents may have
-          // appeared since the original plan was prepared. The plugin never
-          // writes metadataGeneration.providers, so raw/live divergence
-          // there is not patch-resolvable — refuse rather than let the
-          // host's implicit filtering silently drop unapproved live
-          // references (same rule as normal deactivation).
-          assertMetadataGenerationAgreement(raw.json, effectiveView(liveConfig));
-          assertNoDependentReferences(raw.json);
           // Revalidate the endpoint's files before dispatching the removal:
           // a runtime that corrupted since the crash must be reported, not
           // silently erased by the cleanup patch. §8.3: detaching a
@@ -2264,7 +2266,6 @@ export function createManager(deps: ManagerDeps): Manager {
             await verifyBindingFiles(ctx, plan.previousBinding);
           }
         }
-        const patch = patchForDirection(plan, rootKind, "forward", raw.json);
         const settlement = await dispatchPatch(ctx, daemon, opId, patch);
         if (settlement === "threw") {
           throw new OperationConflict("IO_FAILURE", "config.patch threw before dispatch");
@@ -2290,28 +2291,9 @@ export function createManager(deps: ManagerDeps): Manager {
       }
 
       if (direction === "before" && cls.class === "after") {
-        // Inverse once only. The dependency/metadata guards apply only to
-        // providers the inverse patch actually REMOVES (§6 check-before-
-        // removal): patchForDirection derives its removeProviders from ids
-        // absent in plan.before.owned — for a rebind restore that set is
-        // empty (the inverse restores provider values and removes nothing),
-        // and for a partial-adoption restore it holds only the providers the
-        // forward patch added. References to a provider the patch KEEPS are
-        // legitimate state, not a blocker. Only a fresh-activate restore —
-        // whose before endpoint has no owned providers — removes the full
-        // set, and there live-only references would be silently emptied by
-        // the removal patch.
-        const removedByInverse = projectionProviderIds(plan.before.owned).filter(
-          id => plan.before.owned.providers[id]?.present !== true,
-        );
-        if (removedByInverse.length > 0) {
-          assertMetadataGenerationAgreement(raw.json, effectiveView(liveConfig));
-          assertNoDependentReferences(raw.json, removedByInverse);
-        }
         if (plan.previousBinding) {
           await verifyBindingAssets(ctx, plan.previousBinding, "previous binding");
         }
-        const patch = patchForDirection(plan, rootKind, "inverse", raw.json);
         const settlement = await dispatchPatch(ctx, daemon, opId, patch);
         if (settlement === "threw") {
           throw new OperationConflict("IO_FAILURE", "config.patch threw before dispatch");

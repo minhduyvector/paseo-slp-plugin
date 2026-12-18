@@ -1,7 +1,8 @@
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { PluginLifecycleEvents } from "@getpaseo/plugin/server";
 
-type TurnEnded = PluginLifecycleEvents["agent.turn_ended"];
+export type TurnEnded = PluginLifecycleEvents["agent.turn_ended"] & { timeline?: AgentTimelineItem[] };
+type ObservedTurn = TurnEnded & { timeline: AgentTimelineItem[] };
 type Page = {
   agentId: string;
   entries: { turnId?: string; item: AgentTimelineItem }[];
@@ -22,9 +23,9 @@ export type TurnHistoryApi = {
 // supplies evidence only when BOTH edges of the exact turn are visible.
 // Truncated, unlabelled or failed reads cannot establish an observation.
 export async function readTurnHistory(event: TurnEnded, paseo: TurnHistoryApi,
-  signal: AbortSignal = new AbortController().signal, timeoutMs = 1500): Promise<TurnEnded | null> {
+  signal: AbortSignal = new AbortController().signal, timeoutMs = 1500): Promise<ObservedTurn | null> {
   if (signal.aborted) return null;
-  if (event.timeline.length) return event; // Legacy hosts retain their payload contract.
+  if (event.timeline?.length) return event as ObservedTurn; // Legacy hosts retain their payload contract.
   if (event.turnId === null) return null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abort: (() => void) | undefined;

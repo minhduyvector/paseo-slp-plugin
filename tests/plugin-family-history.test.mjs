@@ -173,7 +173,8 @@ test('authorized rebind emits current15/current5 while preserving the exact lega
   assert.deepEqual(read.operations[0], f.receipt.operations[0]); assert.deepEqual(read.binding.beforeActivation, f.receipt.binding.beforeActivation);
   assert.deepEqual(readConfigJson(f.home).agents.providers.personal, config.agents.providers.personal);
   const result = readConfigJson(f.home).daemon.agentProfiles.find(p => p.id === 'slp-lead');
-  for (const key of ['model', 'modeId', 'thinkingOptionId', 'featureValues']) assert.deepEqual(result[key], profile[key]);
+  for (const key of ['model', 'modeId', 'thinkingOptionId']) assert.deepEqual(result[key], profile[key]);
+  assert.deepEqual(result.options, { service_tier: 'fast' });
   const plan = read.operations.at(-1).plan;
   assert.equal(Object.keys(plan.before.owned.providers).length, 18); assert.equal(Object.keys(plan.afterOwned.providers).length, 18);
   assert.deepEqual(plan.previousBinding, f.receipt.binding);

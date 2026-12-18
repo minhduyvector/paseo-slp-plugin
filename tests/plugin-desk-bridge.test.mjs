@@ -1149,6 +1149,19 @@ test('graft: non-slp provider and missing handle pass through untouched', async 
   assert.equal(noHandle, undefined);
 });
 
+test('graft: concurrent first seats share a verified desk after activating a binding-less install', async t => {
+  let binding = null;
+  const f = await started(t, { journal: { read: () => ({ binding }) } });
+  assert.equal(f.outcome, 'unavailable');
+  binding = { launchSetSha256: f.launchSetSha, runtimePath: f.runtimePath,
+    node: { path: process.execPath }, candidateSha256: f.candidateSha };
+  const seats = await Promise.all(['first', 'second'].map(SLP_DESK_HANDLE =>
+    f.bridge.agentCreateGraft(createRequest({ env: { SLP_DESK_HANDLE } }))));
+  assert.equal(f.bridge.state().kind, 'listening');
+  assert.deepEqual(seats.map(seat => seat.config.mcpServers.slp_desk.env.SLP_DESK_HANDLE), ['first', 'second']);
+  assert.ok(seats.every(seat => seat.config.mcpServers.slp_desk.env.SLP_DESK_SOCK === f.paths.socketPath));
+});
+
 test('graft: a stopped bridge mints nothing — env handle alone is never a transport', async t => {
   const f = bridgeFixture(t);
   const out = await f.bridge.agentCreateGraft(createRequest());

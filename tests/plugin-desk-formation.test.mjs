@@ -183,7 +183,9 @@ test('production planner uses fresh saved bundles, ready SDK providers and exact
   f.host.providers.snapshot = async input => { calls.push(input); return { entries: [{ provider: 'slp-codex-lead', enabled: true, status: 'ready', modes: [{ id: 'full-access' }] }] }; };
   const planner = createFormationPlanner({ runtimePath, daemonHome: f.root, host: () => f.host, providerWarmup: { budgetMs: 30, pollMs: 5 } });
   const plan = await planner(f.row, f.input);
-  assert.deepEqual(plan.create.settings, f.plan.create.settings); assert.equal(plan.create.provider, f.plan.create.provider);
+  // The 0.21 host migrates fast_mode on Codex when loading profiles.
+  assert.deepEqual(plan.create.settings, { ...f.plan.create.settings, features: { service_tier: 'fast' } });
+  assert.equal(plan.create.provider, f.plan.create.provider);
   assert.equal(plan.create.workspaceId, 'workspace'); assert.match(plan.create.initialPrompt, /Handback route: the verified parent agent ID is parent\./);
   assert.deepEqual(calls, [{ cwd: f.root }]);
   f.host.providers.snapshot = async () => ({ entries: [{ provider: 'slp-codex-lead', enabled: true, status: 'loading', modes: [{ id: 'full-access' }] }] });

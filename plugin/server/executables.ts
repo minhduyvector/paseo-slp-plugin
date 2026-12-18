@@ -412,7 +412,7 @@ export function createExecutableResolver(deps: ExecutableResolverDeps = {}): Exe
       const node = await resolveNode(request, ctx);
       const binaries = {} as Record<FamilyName, BinaryResolution>;
       await Promise.all(FAMILIES.map(async family => {
-        binaries[family] = await resolveBinary(family, request, node, ctx);
+        binaries[family] = request.piOnly && family !== "pi" ? UNAVAILABLE : await resolveBinary(family, request, node, ctx);
       }));
       return { node, binaries };
     },

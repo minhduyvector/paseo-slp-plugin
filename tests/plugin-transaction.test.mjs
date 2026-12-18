@@ -32,7 +32,7 @@ import {
 } from '../plugin/server/config-transaction.ts';
 import { OperationConflict, OwnedProvider, PEER_PASEO_TOOLS_POLICY } from '../plugin/shared/contracts.ts';
 import { FAMILY_IDS, FAMILY_LABEL } from '../plugin/shared/runtime/families.ts';
-import { providerWrittenFieldsEqual } from '../plugin/server/config-view.ts';
+import { assertRawLiveAgreement, effectiveView, providerWrittenFieldsEqual } from '../plugin/server/config-view.ts';
 import { peerPaseoToolsPolicy } from '../plugin/server/runtime/cli/profiles.ts';
 import {
   MiniStore,
@@ -504,6 +504,84 @@ test('unrelated config is preserved byte-for-byte across activation and deactiva
   assert.equal(config.daemon.mcp.injectIntoAgents, false);
 });
 
+test('0.21 tool defaults and profile aliases agree, conflicting permissions and option edits do not', () => {
+  const profile = { id: 'personal', name: 'Personal', provider: 'pi' };
+  const raw = { daemon: { agentProfiles: [{ ...profile, featureValues: { custom: false } }] } };
+  const live = effectiveView({ tools: { enabled: true }, mcp: { enabled: true, injectIntoAgents: true },
+    agentProfiles: [{ ...profile, options: { custom: false }, featureValues: { custom: false }, thinkingOptionId: undefined }] });
+  assert.doesNotThrow(() => assertRawLiveAgreement(raw, live));
+  assert.throws(() => assertRawLiveAgreement({ daemon: { ...raw.daemon, tools: { enabled: false }, mcp: { injectIntoAgents: true } } }, live),
+    error => error.code === 'RAW_LIVE_DIVERGENCE');
+  raw.daemon.agentProfiles[0].featureValues.custom = true;
+  assert.throws(() => assertRawLiveAgreement(raw, live), error => error.code === 'RAW_LIVE_DIVERGENCE');
+});
+
+test('Pi-only activation refuses live-only metadata references before removing providers', async t => {
+  const { home, daemon, deps } = await makePluginFixture(t);
+  const manager = createManager(deps);
+  const id = randomUUID();
+  const reference = { provider: 'slp-codex-lead', model: 'live' };
+  daemon.__store.current.metadataGeneration.providers = [reference];
+  await manager.activate(activateInput(home, deps.payload, id, { piOnly: true }), daemon);
+  const done = await waitTerminal(manager, home, id, daemon);
+  assert.equal(daemon.patchCalls.length, 0);
+  assert.equal(done.state, 'INACTIVE');
+  assert.ok(opConflicts(home, id).includes('RAW_LIVE_DIVERGENCE'));
+  assert.deepEqual(daemon.__store.get().metadataGeneration.providers, [reference]);
+});
+
+test('Pi-only rebind does not require the retired executable', async t => {
+  const { home, binaries, daemon, deps } = await makePluginFixture(t);
+  const manager = createManager(deps);
+  const first = randomUUID();
+  await manager.activate(activateInput(home, deps.payload, first, { initialProfileFamily: 'codex' }), daemon);
+  assert.equal((await waitTerminal(manager, home, first, daemon)).state, 'ACTIVE');
+  rmSync(binaries.codex);
+  const id = randomUUID();
+  await manager.activate(activateInput(home, deps.payload, id, { piOnly: true }), daemon);
+  const done = await waitTerminal(manager, home, id, daemon);
+  assert.equal(done.operation.outcome, 'succeeded', JSON.stringify(done.conflicts));
+  const config = readConfigJson(home);
+  assert.deepEqual(config.daemon.agentProfiles.map(p => p.provider), ['slp-pi-supervisor', 'slp-pi-lead']);
+  assert.deepEqual(Object.keys(slpProvidersOf(config)).sort(), ['slp-pi-lead', 'slp-pi-peer', 'slp-pi-supervisor']);
+});
+
+test('Pi-only lifecycle on 0.21: options replace and clear, unrelated settings and disabled tools survive', async t => {
+  const tools = { enabled: false, groups: { browser: false, schedules: false } };
+  const foreign = { id: 'mine', name: 'Mine', provider: 'pi', options: { custom: 'keep' } };
+  const metadataGeneration = { instructions: 'Preserve this user setting.', providers: [{ provider: 'pi' }] };
+  const { home, daemon, deps } = await makePluginFixture(t, {
+    version: 1, daemon: { tools, agentProfiles: [foreign] }, agents: { metadataGeneration },
+  });
+  const manager = createManager(deps);
+  const apply = async featureValues => {
+    const id = randomUUID();
+    await manager.activate(activateInput(home, deps.payload, id, { piOnly: true, profiles: { lead: { featureValues } } }), daemon);
+    const result = await waitTerminal(manager, home, id, daemon);
+    assert.equal(result.state, 'ACTIVE', JSON.stringify(result.conflicts));
+    return result;
+  };
+  await apply({ old: true, effort: 'low' });
+  const active = readConfigJson(home);
+  assert.deepEqual(Object.keys(slpProvidersOf(active)).sort(), ['slp-pi-lead', 'slp-pi-peer', 'slp-pi-supervisor']);
+  assert.deepEqual(active.daemon.tools, { ...tools, enabled: true });
+  assert.deepEqual(active.agents.metadataGeneration, metadataGeneration);
+  assert.deepEqual(active.daemon.agentProfiles.slice(1).map(p => p.provider), ['slp-pi-supervisor', 'slp-pi-lead']);
+  const updated = await apply({ effort: 'high', fast_mode: true });
+  assert.deepEqual(updated.managedProfiles.find(p => p.id === 'slp-lead').featureValues, { effort: 'high', fast_mode: true });
+  assert.deepEqual(readConfigJson(home).daemon.agentProfiles[2].options, { effort: 'high', fast_mode: true });
+  const cleared = await apply(null);
+  assert.equal(readConfigJson(home).daemon.agentProfiles[2].options, undefined);
+  const id = randomUUID();
+  await manager.deactivate(deactivateInput(home, id, cleared.binding.bindingSha256), daemon);
+  assert.equal((await waitTerminal(manager, home, id, daemon)).state, 'INACTIVE');
+  const restored = readConfigJson(home);
+  assert.deepEqual(restored.daemon.tools, tools);
+  assert.deepEqual(restored.agents.metadataGeneration, metadataGeneration);
+  assert.deepEqual(restored.daemon.agentProfiles, [foreign]);
+  assert.deepEqual(slpProvidersOf(restored), {});
+});
+
 test('deactivate semantic restore: absent injectIntoAgents → explicit false', async t => {
   const { home, binaries, daemon, deps } = await makePluginFixture(t, { version: 1, daemon: { mcp: { enabled: true } } });
   const manager = createManager(deps);
@@ -791,12 +869,12 @@ test('profiles on first activation write the supplied values verbatim', async t 
   const lead = profiles.find(p => p.id === 'slp-lead');
   assert.equal(supervisor.model, 'swe-2-high');
   assert.equal(supervisor.modeId, 'bypass');
-  assert.deepEqual(supervisor.featureValues, { auto_accept: true });
+  assert.deepEqual(supervisor.options, { auto_accept: true });
   assert.equal(supervisor.provider, 'slp-codex-supervisor', 'default family applies without a per-role override');
   assert.equal(lead.provider, 'slp-devin-lead', 'per-role family override repoints the provider');
   assert.equal(lead.model, 'swe-2-max');
   assert.equal(lead.modeId, undefined, 'unset fields are never invented');
-  assert.equal(lead.featureValues, undefined);
+  assert.equal(lead.options, undefined);
   assert.equal(supervisor.family, undefined, 'family is a picker control, never a persisted field');
 });
 
@@ -830,7 +908,7 @@ test('profiles on an existing binding apply explicit edits: set, clear, repoint'
   assert.equal(supervisor.modeId, 'bypass', 'absent fields preserve the live value');
   assert.equal(lead.provider, 'slp-codex-lead', 'no family key preserves the live provider');
   assert.equal(lead.model, 'swe-2-max');
-  assert.deepEqual(lead.featureValues, { auto_accept: true });
+  assert.deepEqual(lead.options, { auto_accept: true });
 });
 
 test('profiles on an existing binding reject an unavailable family', async t => {

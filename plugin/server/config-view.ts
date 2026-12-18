@@ -25,6 +25,7 @@ import {
 // list. The historical export names stay so consumers keep one import site.
 import {
   FAMILY_IDS,
+  familyFromProviderId,
   OWNED_PROVIDER_ID_RE,
   OWNED_PROVIDER_IDS,
   PROVIDER_EXTENDS,
@@ -182,13 +183,46 @@ export function providersPresent(rawJson: unknown): boolean {
   return getPath(rawJson, ["agents", "providers"]).present;
 }
 
+// Paseo 0.21 stores `options`, mirrors them as `featureValues` over RPC,
+// and leaves two optional undefined keys in its in-process store. Keep the
+// existing journal vocabulary. Never relax canonical JSON for other fields.
+function journalProfile(entry: unknown): unknown {
+  if (!isRecord(entry)) return entry;
+  const { options, featureValues, thinkingOptionId, ...profile } = entry;
+  if (thinkingOptionId !== undefined) profile.thinkingOptionId = thinkingOptionId;
+  if ((options !== undefined && !isRecord(options)) || (featureValues !== undefined && !isRecord(featureValues))) {
+    throw new OperationConflict("SCHEMA_LOSS", "invalid profile options", { path: "daemon.agentProfiles" });
+  }
+  const values = { ...featureValues, ...options };
+  // Paseo migrates the legacy Codex toggle on load. Other adapters (Pi
+  // included) may use the same key with different semantics.
+  if (typeof entry.provider === "string" && (entry.provider === "codex" || familyFromProviderId(entry.provider) === "codex")
+      && (typeof values.fast_mode === "boolean" || values.fast_mode === null)) {
+    if (!Object.hasOwn(values, "service_tier")) values.service_tier = values.fast_mode === null ? null : values.fast_mode ? "fast" : "default";
+    delete values.fast_mode;
+  }
+  if (Object.keys(values).length) profile.featureValues = values;
+  return profile;
+}
+
 export function profilesArray(rawJson: unknown): { present: boolean; value: unknown[] } {
   const found = getPath(rawJson, ["daemon", "agentProfiles"]);
-  return { present: found.present, value: Array.isArray(found.value) ? found.value : [] };
+  return { present: found.present, value: Array.isArray(found.value) ? found.value.map(journalProfile) : [] };
 }
 
 export function mcpFlagPresence(rawJson: unknown, key: "enabled" | "injectIntoAgents") {
   const found = getPath(rawJson, ["daemon", "mcp", key]);
+  // The host mirrors a legacy injection patch into tools.enabled. Require
+  // both copies to agree, rather than accepting a stale or tampered flag.
+  if (key === "injectIntoAgents") {
+    const tools = getPath(rawJson, ["daemon", "tools", "enabled"]);
+    if (tools.present) {
+      if (found.present && found.value !== tools.value) {
+        throw new OperationConflict("RAW_LIVE_DIVERGENCE", "daemon.tools.enabled and daemon.mcp.injectIntoAgents disagree", { path: "daemon.tools.enabled" });
+      }
+      return { present: true as const, value: tools.value };
+    }
+  }
   if (!found.present) return { present: false as const };
   return { present: true as const, value: found.value };
 }
@@ -285,10 +319,13 @@ export function unrelatedPersistedView(rawJson: unknown, ids: readonly string[] 
         entry => !(isRecord(entry) && typeof entry.id === "string" && OWNED_PROFILE_IDS.includes(entry.id)),
       );
       if (kept.length === 0) delete daemon.value.agentProfiles;
-      else daemon.value.agentProfiles = kept;
+      else daemon.value.agentProfiles = kept.map(journalProfile);
     } else {
       delete daemon.value.agentProfiles;
     }
+    // The injection mirror is checked by mcpFlagPresence. All other tool
+    // settings, including group permissions, remain in the unrelated hash.
+    if (isRecord(daemon.value.tools)) delete daemon.value.tools.enabled;
     const mcp = getKey(daemon.value, "mcp");
     if (isRecord(mcp.value)) {
       delete mcp.value.injectIntoAgents;
@@ -320,7 +357,8 @@ export function allProfilesHash(rawJson: unknown): string {
 export interface EffectiveView {
   /** resolved daemon.mcp.enabled (pinned host default: true). */
   enabled: boolean;
-  /** resolved daemon.mcp.injectIntoAgents (pinned host default: false). */
+  /** Paseo 0.21 defaults to tools enabled; older hosts default to no injection. */
+  injectionDefault: boolean;
   injectIntoAgents: boolean;
   providers: Record<string, unknown>;
   agentProfiles: { present: boolean; value: unknown[] };
@@ -330,16 +368,21 @@ export interface EffectiveView {
 export function effectiveView(config: unknown): EffectiveView {
   const enabled = getPath(config, ["mcp", "enabled"]);
   const inject = getPath(config, ["mcp", "injectIntoAgents"]);
+  const tools = getPath(config, ["tools", "enabled"]);
+  if (tools.present && tools.value !== inject.value) {
+    throw new OperationConflict("RAW_LIVE_DIVERGENCE", "live tool injection flags disagree", { path: "daemon.tools.enabled" });
+  }
   const providers = getKey(config, "providers");
   const profiles = getKey(config, "agentProfiles");
   const metadata = getPath(config, ["metadataGeneration", "providers"]);
   return {
     enabled: enabled.value === true,
+    injectionDefault: tools.present && enabled.value === true,
     injectIntoAgents: inject.value === true,
     providers: isRecord(providers.value) ? providers.value : {},
     agentProfiles: {
       present: profiles.present,
-      value: Array.isArray(profiles.value) ? profiles.value : [],
+      value: Array.isArray(profiles.value) ? profiles.value.map(journalProfile) : [],
     },
     metadataProviders: Array.isArray(metadata.value) ? metadata.value : [],
   };
@@ -373,7 +416,7 @@ export function assertRawLiveAgreement(
   const expectedEnabled = rawEnabled.present ? rawEnabled.value === true : true;
   if (effective.enabled !== expectedEnabled) divergent.push("daemon.mcp.enabled");
   const rawInject = mcpFlagPresence(rawJson, "injectIntoAgents");
-  const expectedInject = rawInject.present ? rawInject.value === true : false;
+  const expectedInject = rawInject.present ? rawInject.value === true : effective.injectionDefault;
   if (effective.injectIntoAgents !== expectedInject) {
     divergent.push("daemon.mcp.injectIntoAgents");
   }

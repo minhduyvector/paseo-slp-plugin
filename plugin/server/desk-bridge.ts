@@ -679,6 +679,8 @@ export function createDeskBridge(deps: DeskBridgeDeps) {
   let server: Server | null = null;
   let lockHeld = false;
   let socketOwned = false;
+  let awaitingActivation = false;
+  let postActivationStart: Promise<void> | undefined;
   let stopped = false;
   const connections = new Set<Socket>();
 
@@ -721,6 +723,7 @@ export function createDeskBridge(deps: DeskBridgeDeps) {
     const provisional = join(home, "slp-runtime");
     const receipt = deps.journal.read(provisional);
     if (receipt === null || receipt.binding === null) {
+      if (state.kind === "starting") awaitingActivation = true;
       throw rejection(
         "CAPABILITY_GAP",
         "no active SLP binding under the detected daemon home — desk bridge stays inert",
@@ -2308,7 +2311,13 @@ export function createDeskBridge(deps: DeskBridgeDeps) {
     // A create can race contribute(): wait the bounded budget for start()
     // to settle, then fail open — a bridge that never started never blocks
     // the mint, it just adds no transport.
-    await Promise.race([ready, sleep(LEDGER_LIMITS.lockWaitMs)]);
+    // A directory install loads the plugin before the first activation.
+    // Retry only that binding-less startup, once a managed mint has proved
+    // a binding exists. Concurrent first seats must share one lock attempt.
+    const listening = ready.then(() => {
+      if (awaitingActivation && !stopped) return postActivationStart ??= start();
+    });
+    await Promise.race([listening, sleep(LEDGER_LIMITS.lockWaitMs)]);
     if (state.kind !== "listening") {
       warn("graft-unavailable", "slp: desk bridge is not listening — seat mints keep env handle only");
       return undefined;

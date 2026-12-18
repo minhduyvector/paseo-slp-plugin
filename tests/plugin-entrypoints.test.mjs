@@ -55,7 +55,7 @@ test('paseo-plugin.json parses through the host readPluginManifest', async t => 
       'assets/screenshot-overview.png',
       'assets/screenshot-peer-pool.png',
     ],
-    requirements: { paseo: '>=0.11.0' },
+    requirements: { paseo: '>=0.21.6' },
     build: [['npm', 'install', '--omit=dev', '--no-audit', '--no-fund']],
   });
 });
@@ -94,7 +94,7 @@ test('host manifest rejects invalid fields and never preserves unknown top-level
   }
   const cases = [
     { name: 'extra top-level key', doc: { id: 'x', extraField: true }, unknownKey: 'extraField' },
-    { name: 'invented requirements key', doc: { id: 'x', requirements: { bogus: '1' } } },
+    { name: 'invented requirements key', doc: { id: 'x', requirements: { bogus: '1' } }, unknownKey: 'bogus' },
     { name: 'missing id', doc: { requirements: { paseo: '>=0.8.0' } } },
     { name: 'non-string id', doc: { id: 42 } },
   ];
@@ -111,7 +111,7 @@ test('host manifest rejects invalid fields and never preserves unknown top-level
         () => ({ accepted: false }),
       );
       if (outcome.accepted) {
-        assert.equal(Object.hasOwn(outcome.manifest, unknownKey), false, name);
+        assert.equal(Object.hasOwn(doc.requirements ? outcome.manifest.requirements ?? {} : outcome.manifest, unknownKey), false, name);
         assert.equal(outcome.manifest.id, doc.id, 'accepted manifest retains its valid identity');
       }
     } else {

@@ -229,7 +229,7 @@ test('routing generates the two chosen combos plus all four peers', async t => {
   assert.equal(lead.provider, 'slp-devin-lead');
   assert.equal(lead.model, 'swe-2-max');
   assert.equal(lead.thinkingOptionId, 'high');
-  assert.deepEqual(lead.featureValues, { auto_accept: true });
+  assert.deepEqual(lead.options, { auto_accept: true });
 
   // The recorded projection still spans all fifteen owned ids — the
   // non-chosen six are present:false, which is what drives removal.

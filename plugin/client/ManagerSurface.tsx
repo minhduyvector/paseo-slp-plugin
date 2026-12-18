@@ -154,6 +154,7 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
   const [saveConfirmationOpen, setSaveConfirmationOpen] = useState(false);
   const [saveApplyBusy, setSaveApplyBusy] = useState(false);
   const saveApplyRun = useRef<symbol | null>(null);
+  const [piOnly, setPiOnly] = useState(true);
   const [adoptIdentical, setAdoptIdentical] = useState(false);
   const [nodePath, setNodePath] = useState("");
   const [binaries, setBinaries] = useState<Record<FamilyName, string>>(
@@ -233,6 +234,7 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
     setSaveConfirmationOpen(false);
     setSaveApplyBusy(false);
     saveApplyRun.current = null;
+    setPiOnly(true);
     setAdoptIdentical(false);
     setNodePath("");
     setBinaries(Object.fromEntries(FAMILY_IDS.map(family => [family, ""])) as Record<FamilyName, string>);
@@ -500,6 +502,7 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
       operationId: newOperationId(),
       authority: AUTHORITY,
       candidateSha256: statusView.embeddedCandidateSha256,
+      piOnly,
       adoptIdentical,
       ...(nodePath.trim() ? { nodePath: nodePath.trim() } : {}),
       binaries: Object.fromEntries(
@@ -555,6 +558,8 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
   };
 
   const confirmationControls = () => <>
+    <CheckRow colors={colors} checked={piOnly} onToggle={setPiOnly}
+      title="Pi only" hint="Only Pi Supervisor, Lead and Peer. Activation enables Paseo tools daemon-wide, not just for SLP." />
     <CheckRow colors={colors} checked={exclusiveWindow} onToggle={setExclusiveWindow}
       title="Exclusive configuration window" hint="No other writers may edit daemon configuration while an operation runs" />
     <CheckRow colors={colors} checked={mappingConfirmed} onToggle={setMappingConfirmed} disabled={!target}

@@ -30,6 +30,7 @@ import {
   MutableDaemonConfigPatchSchema,
   MutableDaemonConfigSchema,
 } from '@getpaseo/protocol/messages';
+import { DEFAULT_DAEMON_TOOL_GROUPS } from '@getpaseo/protocol/tool-groups';
 import { ProviderOverrideSchema } from '@getpaseo/protocol/provider-config';
 import { PinnedPersistedConfigSchema } from '../../plugin/server/config-transaction.ts';
 import { OperationConflict } from '../../plugin/shared/contracts.ts';
@@ -255,7 +256,10 @@ function stripRemovedConfigFields(parsed) {
 function mergeMutableDaemonPatch(persistedDaemon, patch, persistRelayEnabled) {
   const next = { ...persistedDaemon };
   if (persistRelayEnabled && patch.relay?.enabled !== undefined) next.relay = { ...next.relay, enabled: patch.relay.enabled };
-  if (patch.mcp?.injectIntoAgents !== undefined) next.mcp = { ...next.mcp, injectIntoAgents: patch.mcp.injectIntoAgents };
+  if (patch.mcp?.injectIntoAgents !== undefined) {
+    next.mcp = { ...next.mcp, injectIntoAgents: patch.mcp.injectIntoAgents };
+    if (next.tools) next.tools = { ...next.tools, enabled: patch.mcp.injectIntoAgents };
+  }
   if (patch.browserTools?.enabled !== undefined) next.browserTools = { ...next.browserTools, enabled: patch.browserTools.enabled };
   if (patch.autoArchiveAfterMerge !== undefined) next.autoArchiveAfterMerge = patch.autoArchiveAfterMerge;
   if (patch.enableTerminalAgentHooks !== undefined) next.enableTerminalAgentHooks = patch.enableTerminalAgentHooks;
@@ -274,10 +278,11 @@ function mergeMutableAgentPatch(persistedAgents, patch, removeProviders) {
   if (providerOverrides) next.providers = providerOverrides;
   else delete next.providers;
   if (patch.metadataGeneration?.providers !== undefined) {
-    next.metadataGeneration = { providers: patch.metadataGeneration.providers };
+    next.metadataGeneration = { ...persistedAgents?.metadataGeneration, providers: patch.metadataGeneration.providers };
   } else if (removeProviders.length > 0 && persistedAgents?.metadataGeneration?.providers) {
     const removed = new Set(removeProviders);
     next.metadataGeneration = {
+      ...persistedAgents.metadataGeneration,
       providers: persistedAgents.metadataGeneration.providers.filter(entry => !removed.has(entry.provider)),
     };
   }
@@ -322,7 +327,18 @@ export class MiniStore {
     const parsedPatch = pickSupportedPatchFields(MutableDaemonConfigPatchSchema.parse(partial));
     const { removeProviders = [], ...configPatch } = parsedPatch;
     const removed = [...new Set(removeProviders)];
+    if (configPatch.agentProfiles) {
+      configPatch.agentProfiles = configPatch.agentProfiles.map(({ featureValues, ...p }) => {
+        const options = { ...p.options, ...featureValues };
+        return { ...p, options: Object.keys(options).length ? options : undefined, thinkingOptionId: p.thinkingOptionId };
+      });
+    }
     const merged = deepMerge(this.current, configPatch);
+    if (configPatch.mcp || configPatch.browserTools) {
+      const browser = configPatch.browserTools?.enabled ?? this.current.tools?.groups?.browser ?? false;
+      merged.tools = { enabled: merged.mcp.injectIntoAgents, groups: { ...DEFAULT_DAEMON_TOOL_GROUPS, ...this.current.tools?.groups, browser } };
+      merged.browserTools = { enabled: browser };
+    }
     if (parsedPatch.skills?.selection !== undefined) merged.skills = { selection: parsedPatch.skills.selection };
     if (parsedPatch.plugins !== undefined) merged.plugins = parsedPatch.plugins;
     const next = MutableDaemonConfigSchema.parse(
@@ -347,7 +363,7 @@ export function initialMutable(persisted, overrides = {}) {
     relay: { enabled: persisted.daemon?.relay?.enabled ?? true },
     mcp: {
       enabled: overrides.mcpEnabled ?? persisted.daemon?.mcp?.enabled ?? true,
-      injectIntoAgents: overrides.mcpInjectIntoAgents ?? persisted.daemon?.mcp?.injectIntoAgents ?? false,
+      injectIntoAgents: overrides.mcpInjectIntoAgents ?? persisted.daemon?.tools?.enabled ?? persisted.daemon?.mcp?.injectIntoAgents ?? false,
     },
     cors: { allowedOrigins: persisted.daemon?.cors?.allowedOrigins ?? [] },
     trustedProxies: persisted.daemon?.trustedProxies ?? ['loopback'],

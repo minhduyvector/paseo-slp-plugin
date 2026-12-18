@@ -105,6 +105,7 @@ export const ActivateInput = Start.extend({
   adoptIdentical: z.boolean().default(false),
   nodePath: AbsolutePath.optional(),
   binaries: z.object(familyKeyed(AbsolutePath.optional())).strict().default({}),
+  piOnly: z.boolean().optional(),
   initialProfileFamily: Family.optional(),
   profiles: z.object({
     supervisor: ProfilePrefs.optional(),
@@ -961,6 +962,7 @@ export interface ExecutableResolution {
   binaries: Record<FamilyName, BinaryResolution>;
 }
 export interface ExecutableRequest {
+  piOnly?: boolean;
   /** Canonical daemon home (realpath already applied by caller). */
   daemonHome: string;
   /** <daemon-home>/slp-runtime; resolved executables must lie outside it and

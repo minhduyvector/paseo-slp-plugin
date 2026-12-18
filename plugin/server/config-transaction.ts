@@ -72,6 +72,7 @@ import {
   snapshotFrom,
   unrelatedPersistedView,
   assertRawLiveAgreement,
+  assertMetadataGenerationAgreement,
   type EffectiveView,
   type RawConfigView,
 } from "./config-view.ts";
@@ -213,7 +214,7 @@ const StructuredGenerationProviderConfigSchema = z
   })
   .strict();
 const AgentMetadataGenerationSchema = z
-  .object({ providers: z.array(StructuredGenerationProviderConfigSchema).optional() })
+  .object({ providers: z.array(StructuredGenerationProviderConfigSchema).optional(), instructions: z.string().optional() })
   .strict();
 const BUILTIN_PROVIDER_IDS = ["claude", "codex", "copilot", "opencode", "pi", "omp"];
 
@@ -318,6 +319,13 @@ export const PinnedPersistedConfigSchema = z
           })
           .passthrough()
           .optional(),
+        tools: z.object({
+          enabled: z.boolean().optional(),
+          groups: z.object({
+            orchestration: z.boolean().optional(), schedules: z.boolean().optional(),
+            changeRequests: z.boolean().optional(), browser: z.boolean().optional(),
+          }).strict().optional(),
+        }).strict().optional(),
         usage: z.object({ enabled: z.boolean().optional() }).strict().optional(),
         browserTools: z.object({ enabled: z.boolean().optional() }).passthrough().optional(),
         git: z
@@ -521,7 +529,7 @@ function launcherPathFor(launchSet: LaunchSet, providerId: string): string {
  *  Settings-driven generation (settings-driven-providers.md):
  *  when `routing` is set, only the chosen supervisor combo, the chosen lead
  *  combo and every `slp-<family>-peer` entry are emitted — peers stay
- *  pool-driven per Lead delegation, so they are always generated. Ids absent
+ *  pool-driven unless Pi-only activation explicitly limits generation. Ids absent
  *  from the returned map record `present:false` in the plan endpoint, which
  *  the patch turns into a removal on rebind. A null routing keeps the v1
  *  all-family generation — the documented backward-compatibility decision
@@ -532,6 +540,7 @@ export function desiredProviderEntries(
   runtimePath: string,
   daemonHome: string,
   routing: RoleRoutingValue | null = null,
+  piOnly = false,
 ): Record<string, OwnedProviderValue> {
   const combos: { family: FamilyName; role: "supervisor" | "lead" | "peer" }[] = [];
   if (routing === null) {
@@ -545,7 +554,9 @@ export function desiredProviderEntries(
       { family: routing.supervisor.family, role: "supervisor" },
       { family: routing.lead.family, role: "lead" },
     );
-    for (const family of FAMILIES) combos.push({ family, role: "peer" });
+    for (const family of FAMILIES) {
+      if (!piOnly || family === "pi") combos.push({ family, role: "peer" });
+    }
   }
   const entries: Record<string, OwnedProviderValue> = {};
   for (const { family, role } of combos) {
@@ -705,27 +716,6 @@ function applyRoleRouting(
   return next as ProfileValue;
 }
 
-/** An effective routing (stored choice plus any `profiles` family override)
- *  that names an unavailable family can never produce a working seat — fail
- *  closed rather than bind a profile to a disabled provider, the same rule
- *  `profiles`/`initialProfileFamily` requests already follow. */
-function assertRoutingAvailable(
-  resolution: ExecutableResolution,
-  routing: RoleRoutingValue,
-): void {
-  const available = availableFamilies(resolution);
-  for (const role of ["supervisor", "lead"] as const) {
-    const family = routing[role].family;
-    if (!available.includes(family)) {
-      throw new OperationConflict(
-        "EXECUTABLE_UNAVAILABLE",
-        `provider family ${family} selected for ${role} is unavailable; the binding would point at a disabled provider`,
-        { path: `daemon.agentProfiles.slp-${role}` },
-      );
-    }
-  }
-}
-
 const PROFILE_ROLE: Record<string, string> = {
   "slp-supervisor": "supervisor",
   "slp-lead": "lead",
@@ -780,6 +770,7 @@ function diskMatchesEndpoint(
   owned: ProjectionValue,
   allProfilesSha256: string,
   unrelatedPersistedSha256: string,
+  absentInjection = false,
 ): EndpointMatch {
   const problems: string[] = [];
   let observed: ProjectionValue;
@@ -819,12 +810,11 @@ function diskMatchesEndpoint(
       }
     }
   }
-  // injectIntoAgents restores semantically: the patch can only write a
-  // boolean, so "absent" in an endpoint means effective false — an explicit
-  // false on disk satisfies it (§8.3 restore rule).
+  // Restore the verified host default when no injection flag was persisted.
+  // A patch can write that boolean but cannot remove the key.
   const injection = mcpFlagPresence(rawJson, "injectIntoAgents");
-  const observedInject = injection.present ? injection.value === true : false;
-  const expectedInject = owned.injectIntoAgents.present ? owned.injectIntoAgents.value === true : false;
+  const observedInject = injection.present ? injection.value === true : absentInjection;
+  const expectedInject = owned.injectIntoAgents.present ? owned.injectIntoAgents.value === true : absentInjection;
   if (observedInject !== expectedInject) {
     problems.push("daemon.mcp.injectIntoAgents");
   }
@@ -855,6 +845,7 @@ function liveMatchesEndpoint(
   owned: ProjectionValue,
   allProfilesSha256: string,
   expectedEnabled: boolean,
+  absentInjection = false,
 ): EndpointMatch {
   const problems: string[] = [];
   if (effective.enabled !== expectedEnabled) {
@@ -879,7 +870,7 @@ function liveMatchesEndpoint(
   if (!liveProfilesMatch) {
     problems.push("live agentProfiles");
   }
-  const expectedInject = owned.injectIntoAgents.present ? owned.injectIntoAgents.value : false;
+  const expectedInject = owned.injectIntoAgents.present ? owned.injectIntoAgents.value : absentInjection;
   if (effective.injectIntoAgents !== expectedInject) {
     problems.push("live mcp.injectIntoAgents");
   }
@@ -911,10 +902,10 @@ export function classifyState(
   plan: PlanValue,
 ): Classification {
   const effective = effectiveView(effectiveConfig);
-  const diskBefore = diskMatchesEndpoint(rawJson, plan.before.owned, plan.before.allProfilesSha256, plan.before.unrelatedPersistedSha256);
+  const diskBefore = diskMatchesEndpoint(rawJson, plan.before.owned, plan.before.allProfilesSha256, plan.before.unrelatedPersistedSha256, plan.before.effectiveInjection);
   const diskAfter = diskMatchesEndpoint(rawJson, plan.afterOwned, plan.afterAllProfilesSha256, plan.before.unrelatedPersistedSha256);
   const liveBefore = liveMatchesEndpoint(
-    effective, plan.before.owned, plan.before.allProfilesSha256, plan.before.effectiveEnabled,
+    effective, plan.before.owned, plan.before.allProfilesSha256, plan.before.effectiveEnabled, plan.before.effectiveInjection,
   );
   const liveAfter = liveMatchesEndpoint(
     effective, plan.afterOwned, plan.afterAllProfilesSha256, plan.before.effectiveEnabled,
@@ -940,6 +931,12 @@ export function classifyState(
   return { class: "partial", problems, endpointsEqual: false };
 }
 
+function profileWrite(entry: unknown): unknown {
+  if (!isRecord(entry)) return entry;
+  const { featureValues, ...profile } = entry;
+  return { ...profile, options: featureValues ?? {} };
+}
+
 /** Build the single patch object for a plan direction against a fresh raw doc. */
 export function patchForDirection(
   plan: PlanValue,
@@ -963,7 +960,7 @@ export function patchForDirection(
   const patch: Record<string, unknown> = { mcp: { injectIntoAgents: injection } };
   if (Object.keys(providers).length > 0) patch.providers = providers;
   if (removeProviders.length > 0) patch.removeProviders = removeProviders;
-  patch.agentProfiles = desiredArray;
+  patch.agentProfiles = desiredArray.map(profileWrite);
   void kind;
   return patch;
 }
@@ -1035,7 +1032,7 @@ function legacyProfileConflicts(rawJson: unknown): void {
 export interface ActivationPlanArgs {
   raw: RawConfigView;
   effectiveConfig: unknown;
-  input: Pick<ActivateRequest, "adoptIdentical" | "initialProfileFamily" | "profiles">;
+  input: Pick<ActivateRequest, "piOnly" | "adoptIdentical" | "initialProfileFamily" | "profiles">;
   previousBinding: BindingValue | null;
   resolution: ExecutableResolution;
   launchSet: LaunchSet;
@@ -1091,12 +1088,9 @@ function selectProfileFamily(
   );
 }
 
-/** Rule for the owned profiles under a binding: values must be valid edits. */
-function validateOwnedProfilesForRebind(
-  rawJson: unknown,
-  resolution: ExecutableResolution,
-): ProfileValue[] {
-  const available = availableFamilies(resolution);
+/** Verify existing role ownership before routing. A retired provider's
+ *  executable need not be installed to move its profile to a new family. */
+function validateOwnedProfilesForRebind(rawJson: unknown): ProfileValue[] {
   const profiles = profilesArray(rawJson);
   const result: ProfileValue[] = [];
   for (const id of OWNED_PROFILE_IDS) {
@@ -1115,14 +1109,10 @@ function validateOwnedProfilesForRebind(
     const providerMatch = typeof provider === "string"
       ? OWNED_PROVIDER_ID_RE.exec(provider)
       : null;
-    if (
-      providerMatch === null ||
-      providerMatch[2] !== PROFILE_ROLE[id] ||
-      !available.includes(providerMatch[1] as FamilyName)
-    ) {
+    if (providerMatch === null || providerMatch[2] !== PROFILE_ROLE[id]) {
       throw new OperationConflict(
         "OWNERSHIP_DRIFT",
-        `owned profile ${id} points at ${String(provider)}; expected an available slp-<family>-${PROFILE_ROLE[id]} provider`,
+        `owned profile ${id} points at ${String(provider)}; expected a managed slp-<family>-${PROFILE_ROLE[id]} provider`,
         { path: `daemon.agentProfiles.${id}` },
       );
     }
@@ -1133,7 +1123,13 @@ function validateOwnedProfilesForRebind(
 
 export function planActivation(args: ActivationPlanArgs): PlanResult {
   const { raw, input, previousBinding, resolution, launchSet } = args;
-  const routing = args.roleRouting;
+  const routing: RoleRoutingValue | null = args.roleRouting ?? (input.piOnly
+    ? { schemaVersion: 1, supervisor: { family: "pi" }, lead: { family: "pi" } }
+    : null);
+  if (input.piOnly && [input.initialProfileFamily, input.profiles?.supervisor?.family, input.profiles?.lead?.family,
+    routing?.supervisor.family, routing?.lead.family].some(family => family !== undefined && family !== "pi")) {
+    throw new OperationConflict("INVALID_REQUEST", "Pi only requires Pi Supervisor and Lead profiles; check saved routing before activating");
+  }
   // Effective provider generation follows the same precedence as the
   // profiles themselves (§5 Phase 1): the routing supplies each role's
   // family, and an explicit `profiles` input family repoint is the later
@@ -1165,6 +1161,7 @@ export function planActivation(args: ActivationPlanArgs): PlanResult {
     args.runtimePath,
     args.daemonHome,
     effectiveRouting,
+    input.piOnly,
   );
   const rawProviders = providersRecord(raw.json);
   const rawProfiles = profilesArray(raw.json);
@@ -1217,14 +1214,11 @@ export function planActivation(args: ActivationPlanArgs): PlanResult {
         { path: "daemon.mcp.injectIntoAgents" },
       );
     }
-    desiredProfiles_ = validateOwnedProfilesForRebind(raw.json, resolution);
+    desiredProfiles_ = validateOwnedProfilesForRebind(raw.json);
     if (routing !== null) {
       // Phase 1: the stored routing repoints each profile at its chosen
       // provider and supplies the fields it sets — applied over the
       // validated live entries, before the explicit `profiles` override.
-      // Availability is asserted on the effective families so a `profiles`
-      // family override cannot bind a provider whose binary is missing.
-      assertRoutingAvailable(resolution, effectiveRouting as RoleRoutingValue);
       desiredProfiles_ = desiredProfiles_.map(entry =>
         applyRoleRouting(
           entry,
@@ -1234,20 +1228,6 @@ export function planActivation(args: ActivationPlanArgs): PlanResult {
       );
     }
     if (input.profiles) {
-      // Explicit profile edit on an existing binding: apply each role's prefs
-      // over the validated live entry. A requested provider family must be
-      // available — the plan never points a profile at an unusable provider.
-      const available = availableFamilies(resolution);
-      for (const role of ["supervisor", "lead"] as const) {
-        const family = input.profiles[role]?.family;
-        if (family !== undefined && !available.includes(family)) {
-          throw new OperationConflict(
-            "INVALID_REQUEST",
-            `profile ${role}: family ${family} is unavailable; pick an available family`,
-            { path: `daemon.agentProfiles.slp-${role}` },
-          );
-        }
-      }
       desiredProfiles_ = desiredProfiles_.map(entry =>
         applyProfilePrefs(
           entry,
@@ -1290,7 +1270,6 @@ export function planActivation(args: ActivationPlanArgs): PlanResult {
       // longer applies. `profiles` input still overrides per role; a family
       // override is checked through the effective families so the plan never
       // binds a provider whose binary is missing.
-      assertRoutingAvailable(resolution, effectiveRouting as RoleRoutingValue);
       desiredProfiles_ = desiredProfiles(routing.supervisor.family, input.profiles, routing);
     } else {
       const family = selectProfileFamily(resolution, effective, input.initialProfileFamily);
@@ -1331,6 +1310,18 @@ export function planActivation(args: ActivationPlanArgs): PlanResult {
     baseline = adoptedAny ? "adopted-observed" : "fresh";
   }
 
+  // Validate the final target after both routing and explicit overrides.
+  for (const profile of desiredProfiles_) {
+    if (desiredProviders[profile.provider]?.enabled !== true) {
+      throw new OperationConflict(
+        "EXECUTABLE_UNAVAILABLE",
+        `provider ${profile.provider} selected for ${profile.id} is unavailable`,
+        { path: `daemon.agentProfiles.${profile.id}` },
+      );
+    }
+    // Omit empty options on disk. profileWrite still sends {} to clear them.
+    if (profile.featureValues && !Object.keys(profile.featureValues).length) delete profile.featureValues;
+  }
   const slots = computeSlots(rawProfiles.value, desiredProfiles_);
   const desiredArray = applyOwnedSlots(rawProfiles.value, slots);
   const afterOwned: ProjectionValue = {
@@ -1364,6 +1355,7 @@ export function planActivation(args: ActivationPlanArgs): PlanResult {
   // stranded by a routing-driven removal, so the plan refuses first.
   const removedProviderIds = OWNED_PROVIDER_IDS.filter(id => desiredProviders[id] === undefined);
   if (removedProviderIds.length > 0 && !alreadyThere) {
+    assertMetadataGenerationAgreement(raw.json, effective);
     assertNoDependentReferences(raw.json, removedProviderIds);
   }
   const patch = alreadyThere
@@ -1371,7 +1363,7 @@ export function planActivation(args: ActivationPlanArgs): PlanResult {
     : {
         providers: desiredProviders,
         ...(removedProviderIds.length > 0 ? { removeProviders: removedProviderIds } : {}),
-        agentProfiles: desiredArray,
+        agentProfiles: desiredArray.map(profileWrite),
         mcp: { injectIntoAgents: true },
       };
 
@@ -1532,7 +1524,7 @@ export function planDeactivation(args: DeactivationPlanArgs): PlanResult {
     ? null
     : {
         removeProviders: [...previouslyOwnedIds],
-        agentProfiles: desiredArray,
+        agentProfiles: desiredArray.map(profileWrite),
         mcp: { injectIntoAgents: restoreTo },
       };
 

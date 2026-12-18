@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lchmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1108,8 +1108,8 @@ test('static — the predicate catches an injected receipt.json literal', () => 
 
 // ---- Canonical fixture artifact -------------------------------------------
 // C-S4 — the canonical fixture must re-derive byte-identical bytes. The
-// fixture world is built on a fixed path under tmpdir so every embedded
-// path/reportSha256 is deterministic, and fixture commits carry pinned dates
+// fixture root maps to a fixed path after the actual report is verified;
+// paths/reportSha256 are deterministic and fixture commits carry pinned dates
 // (GIT_ENV). Three fields legitimately vary by machine or run and are
 // normalized to literal tokens before hashing: generatedAt (wall clock),
 // measurement.packageRoot and measurement.runtimeSha256 (the producing
@@ -1122,9 +1122,9 @@ test('static — the predicate catches an injected receipt.json literal', () => 
 const CANONICAL_LITERAL_BYTES = 4748;
 const CANONICAL_LITERAL_SHA256 = 'bdbc72dcb3d9ef31fc38c9e5591dd6575bf4a467ca5007e30aefbf7263da9bc3';
 test('canonical representative fixture — reproducible bytes + sha256', async t => {
-  const dir = join(tmpdir(), 'slp-p1-canonical-fixture');
-  rmSync(dir, { recursive: true, force: true });
-  const w = world(t, dir);
+  const w = world(t, realpathSync(mkdtempSync(join(tmpdir(), 'slp-p1-canonical-'))));
+  // Darwin applies the umask to symlinks. Snapshot includes the link mode.
+  if (process.platform === 'darwin') lchmodSync(join(w.repo, 'link'), 0o777);
   const after = w.measure();
   const record = buildRecord(w, completeRow({ S: 'equal' }), after);
   record.checks = [K_CHECKS['output-consistent']];
@@ -1136,7 +1136,15 @@ test('canonical representative fixture — reproducible bytes + sha256', async t
     expectFiles: [{ path: 'pin.txt', sha256: sha256hex(readFileSync(join(w.repo, 'pin.txt'))) }],
   });
   assert.equal(view.summary, 'match');
-  const canonical = JSON.parse(JSON.stringify(view));
+  // Pin the actual report before mapping this host's temp root to the
+  // original fixture path. macOS canonicalizes /tmp to /private/tmp.
+  const report = renderReport([record]);
+  assert.equal(view.input.reportBytes, Buffer.byteLength(report));
+  assert.equal(view.input.reportSha256, sha256hex(report));
+  const portable = text => text.replaceAll(w.dir, '/tmp/slp-p1-canonical-fixture');
+  const canonical = JSON.parse(portable(JSON.stringify(view)));
+  canonical.input.reportBytes = Buffer.byteLength(portable(report));
+  canonical.input.reportSha256 = sha256hex(portable(report));
   canonical.generatedAt = '2000-01-01T00:00:00.000Z';
   canonical.measurement.packageRoot = '<package-root>';
   canonical.measurement.runtimeSha256 = '<runtime-sha256>';

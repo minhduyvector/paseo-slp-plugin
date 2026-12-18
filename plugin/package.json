@@ -5,8 +5,8 @@
   "version": "0.0.0",
   "description": "SLP runtime manager plugin for Paseo (Option A v1)",
   "dependencies": {
-    "@getpaseo/protocol": "0.15.2",
-    "zod": "4.6.5"
+    "@getpaseo/protocol": "0.21.6",
+    "zod": "4.6.7"
   },
   "type": "module"
 }

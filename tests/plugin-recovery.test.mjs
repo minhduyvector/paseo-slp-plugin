@@ -1268,6 +1268,28 @@ test('a recovery-required planless root stays resolvable: a later inspect select
   assert.equal(doneAct.state, 'ACTIVE');
 });
 
+test('Pi-only forward recovery refuses a live-only metadata reference added after preparation', async t => {
+  const { home, binaries, daemon, deps } = await makePluginFixture(t);
+  const manager = createManager(deps);
+  const id = randomUUID();
+  dirBlocker(home);
+  armRecoveryFault(deps, 'activate', 'request-id');
+  await manager.activate(activateInput(home, deps.payload, id, { piOnly: true }), daemon);
+  await waitRecovery(manager, home, daemon);
+  assert.equal(opOf(home, id).phase, 'prepared');
+  assert.equal(daemon.patchCalls.length, 0);
+  const reference = { provider: 'slp-codex-lead', model: 'live' };
+  daemon.__store.current.metadataGeneration.providers = [reference];
+  const retry = createManager(makeDeps({ payload: deps.payload, execOpts: { binaries } }));
+  const rec = randomUUID();
+  await retry.reconcile(reconcileInput(home, rec, 'complete', id), daemon);
+  const done = await waitTerminal(retry, home, rec, daemon);
+  assert.equal(daemon.patchCalls.length, 0);
+  assert.equal(done.operation.outcome, 'failed');
+  assert.ok(opCodes(home, rec).includes('RAW_LIVE_DIVERGENCE'));
+  assert.deepEqual(daemon.__store.get().metadataGeneration.providers, [reference]);
+});
+
 test('recovery removal refuses when live metadataGeneration references owned providers', async t => {
   const home = makeHome(t);
   const binaries = makeBinaries(t);
@@ -1656,7 +1678,7 @@ test('V4: the 64 KiB fallback preserves state, operation, binding identity and c
   // (target.daemonHome, binding.runtimePath/nodePath, family binaryPaths).
   const base = mkdtempSync(join(tmpdir(), 'slp-deep-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
-  const home = join(base, ...Array(13).fill(''.repeat(250)));
+  const home = join(base, ...Array(process.platform === 'darwin' ? 3 : 13).fill('\u0001'.repeat(250)));
   mkdirSync(home, { recursive: true });
   writeFileSync(join(home, 'config.json'), JSON.stringify({ version: 1, daemon: { mcp: { enabled: true } } }, null, 2) + '\n', { mode: 0o600 });
   const binDir = join(home, 'bin');
@@ -1676,7 +1698,10 @@ test('V4: the 64 KiB fallback preserves state, operation, binding identity and c
   const deps = makeDeps({ execOpts: { binaries, node: nodePath } });
   const manager = createManager(deps);
   const act = await manager.activate(
-    activateInput(home, deps.payload, randomUUID()),
+    // Darwin limits paths to 1024 bytes. Supply the remaining serialized
+    // load through a real profile setting instead of an impossible path.
+    activateInput(home, deps.payload, randomUUID(), process.platform === 'darwin'
+      ? { profiles: { lead: { model: 'm'.repeat(34000) } } } : {}),
     daemon,
   );
   const doneAct = await waitTerminal(manager, home, act.operation.operationId, daemon);
@@ -1797,7 +1822,7 @@ test('W3: the 64 KiB fallback sheds oversized conflict diagnostics while preserv
   // and pushed the old preserved fallback to ~66.6KB.
   const base = mkdtempSync(join(tmpdir(), 'slp-deep-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
-  const home = join(base, ...Array(13).fill(''.repeat(250)));
+  const home = join(base, ...Array(process.platform === 'darwin' ? 3 : 13).fill('\u0001'.repeat(250)));
   mkdirSync(home, { recursive: true });
   writeFileSync(join(home, 'config.json'), JSON.stringify({ version: 1, daemon: { mcp: { enabled: true } } }, null, 2) + '\n', { mode: 0o600 });
   const binDir = join(home, 'bin');

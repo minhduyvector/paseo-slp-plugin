@@ -412,6 +412,9 @@ export function createTaskGitIo(exec: TaskExecLike = defaultExec): TaskGitIo {
       if (!Buffer.from(tree.toString("utf8")).equals(tree)) throw new TaskMeasurementError("non-UTF8 reference paths are unsupported");
       const entries: RepoEntry[] = [];
       let totalBytes = 0;
+      // Git records symlink type, not permissions. Darwin applies the
+      // launching process's umask to the link; Linux always reports 0777.
+      const symlinkMode = process.platform === "darwin" ? 0o777 & ~process.umask() : 0o777;
       for (const record of tree.toString("utf8").split("\0").filter(Boolean)) {
         if (entries.length >= 4096) throw new TaskMeasurementError("reference exceeds the 4096-entry measurement cap");
         const tab = record.indexOf("\t");
@@ -425,7 +428,7 @@ export function createTaskGitIo(exec: TaskExecLike = defaultExec): TaskGitIo {
         if (totalBytes > 64 * 1024 * 1024) throw new TaskMeasurementError("reference exceeds the 64 MiB measurement cap");
         const digest = sha256Hex(bytes);
         entries.push(mode === "120000"
-          ? { path, kind: "symlink", mode: 0o777, sha256: digest }
+          ? { path, kind: "symlink", mode: symlinkMode, sha256: digest }
           : { path, kind: "file", mode: mode === "100755" ? 0o755 : 0o644, sha256: digest });
       }
       const mapSha256 = measureMapSha256({ entries });

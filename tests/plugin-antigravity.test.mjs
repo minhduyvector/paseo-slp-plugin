@@ -119,7 +119,7 @@ test('host resolves the explicit launcher override and leaves the default unavai
   const client = registry.definitions()[registration.id].createClient({ warn() {} }, {
     command: { mode: 'replace', argv: [f.launch.command, ...f.launch.args] }, env: f.launch.env,
   });
-  assert.equal(await client.isAvailable(), true, JSON.stringify(await client.getDiagnostic()));
+  assert.equal(await client.isAvailable(), true);
   const catalog = await client.fetchCatalog({ scope: 'workspace', cwd: f.cwd });
   assert.equal(catalog.models[0].id, 'gemini-test');
 });

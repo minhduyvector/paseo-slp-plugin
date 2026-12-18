@@ -18,11 +18,11 @@ test('legacy turn payload stays untouched and never reads history', async () => 
   assert.equal(calls.length, 0);
 });
 
-test('empty hooks fetch only the exact ended turn, excluding older and newer turns', async () => {
+test('0.21 hooks without timeline fetch only the exact ended turn, excluding older and newer turns', async () => {
   const calls = [];
   const response = page({ hasOlder: true, entries: [row('older', 'old'), row('ended', 'brief'),
     { turnId: 'ended', item: { type: 'assistant_message', text: 'handback' } }, row('newer', 'foreign')] });
-  const observed = await readTurnHistory(event(), api(response, calls));
+  const observed = await readTurnHistory(event({ timeline: undefined }), api(response, calls));
   assert.deepEqual(observed.timeline.map(item => item.text), ['brief', 'handback']);
   assert.deepEqual(calls, [{ id: 'peer', options: { direction: 'tail', limit: 500, projection: 'projected' } }]);
 });
